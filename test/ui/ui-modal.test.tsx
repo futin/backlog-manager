@@ -63,6 +63,23 @@ describe('Modal', () => {
     expect(screen.getByRole('button', { name: 'close' })).toBeInTheDocument();
   });
 
+  it('takes a fixed height with `tall`, and no shape has it without asking', () => {
+    const { unmount } = render(
+      <Modal label="Merge log" tall head={<span>h</span>} onClose={() => {}}>
+        <span>b</span>
+      </Modal>
+    );
+    expect(screen.getByRole('dialog', { name: 'Merge log' })).toHaveClass('ui-modal-single', 'ui-modal-tall');
+    unmount();
+
+    render(
+      <Modal label="PAY-131" head={<span>h</span>} onClose={() => {}}>
+        <span>b</span>
+      </Modal>
+    );
+    expect(screen.getByRole('dialog', { name: 'PAY-131' })).not.toHaveClass('ui-modal-tall');
+  });
+
   it('names the dialog by one element of its own with `labelledBy`, and carries no aria-label then', () => {
     render(
       <Modal labelledBy="the-title" head={<span>the head</span>} onClose={() => {}}>
@@ -159,18 +176,14 @@ describe('Modal', () => {
 });
 
 /**
- * Test case 1 of task-40's brief, and the reason it is a SOURCE guard: "this
- * is the only modal in the app" is a negative, and a render test cannot prove
- * a component nobody wrote does not exist.
+ * Test case 1 of task-40's brief, and the reason it is a SOURCE guard: "these are the only modals in the app" is a negative, and a render test cannot prove a
+ * component nobody wrote does not exist.
  *
- * Two halves, because there are two ways a second modal arrives — someone
- * writes a `RunModal`, or someone composes this primitive from a second
- * surface. The design spec's §6.1/§12.4 say the run's detail is the Runs
- * page's own inline sheet and that `Modal` therefore has exactly one composer;
- * a second one is a design change, which means amending that section first,
- * not a diff this guard should pass silently.
+ * Two halves, because there are two ways another modal arrives: someone writes a `RunModal`, or someone composes this primitive from one more surface. The
+ * design spec's §6.1/§12.4 say the run's detail is the Runs page's own inline sheet, never a modal, and each composer listed below was admitted by amending
+ * `.claude/DESIGN.md` §8.7 first. A new one is a design change of the same kind, not a diff this guard should pass silently.
  */
-describe('the item modal and the two Jira modals are the only modals', () => {
+describe('the item modal, the Jira modals and the merge log are the only modals', () => {
   const SRC = join(__dirname, '..', '..', 'client', 'src');
 
   function walk(dir: string): string[] {
@@ -190,13 +203,15 @@ describe('the item modal and the two Jira modals are the only modals', () => {
   // Three since Jira mentions: the mention modal (`jira/JiraMentionModal.tsx`) is a ticket's thread, with no run to show, so §8.7 was amended to admit it.
   // Four since the reply editor (`jira/JiraReplyEditor.tsx`, spec 2026-11-18-jira-reply-markdown): a Write/Preview modal stacked over the mention modal,
   // which is a design change §8.7 now names rather than a reuse.
-  it('is composed by exactly four files — board/ItemModal.tsx, jira/JiraDetail.tsx, jira/JiraMentionModal.tsx and jira/JiraReplyEditor.tsx', () => {
+  // Five since the merge log (`github/MergeLogModal.tsx`): the second composer of the single shape, and the one that takes `tall`.
+  it('is composed by exactly five files — ItemModal, JiraDetail, JiraMentionModal, JiraReplyEditor and MergeLogModal', () => {
     const composers = files
       .filter((f) => !f.endsWith(join('ui', 'Modal.tsx')))
       .filter((f) => /from '[^']*ui\/Modal'/.test(readFileSync(f, 'utf8')))
       .map((f) => f.slice(SRC.length + 1));
     expect(composers.sort()).toEqual([
       join('components', 'board', 'ItemModal.tsx'),
+      join('components', 'github', 'MergeLogModal.tsx'),
       join('components', 'jira', 'JiraDetail.tsx'),
       join('components', 'jira', 'JiraMentionModal.tsx'),
       join('components', 'jira', 'JiraReplyEditor.tsx')

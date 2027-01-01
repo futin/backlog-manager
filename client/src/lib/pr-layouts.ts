@@ -204,7 +204,8 @@ export function openRepoCount(shown: readonly PrRepoView[]): number {
  * A repo's name as a row says it: the last `/` segment (`futin/backlog-manager` → `backlog-manager`), because the owner is the same on nearly every repo of a
  * machine and says nothing there. Two shown repos that share the last segment (`acme/ui-kit`, `futin/ui-kit`) would then read as one, so a repo whose segment
  * another shown repo also has keeps its full `owner/name`. `shown` is the full names on the page (a repo listed twice under one name is not a collision with
- * itself). The one home of the rule: the List's rows and Cards' heads both call this, so they cannot shorten one repo two ways.
+ * itself). The one home of the rule: the List's rows, Cards' heads, the merge rules card's chips and the merge log all call this, so they cannot shorten one
+ * repo two ways.
  */
 export function repoShortName(repo: string, shown: readonly string[]): string {
   const segment = (name: string) => name.slice(name.lastIndexOf('/') + 1);

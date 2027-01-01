@@ -63,7 +63,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   mid-flight folds into one follow-up (`useTrackers`, `useJira` and `useJiraMentions` are the deliberate exceptions, #231).** No poller is a `setInterval`: use
   `useRefreshing`, `useCoalescedFetch`/`Poll` or `useNewestReadPoll`. Pass `sendGet` the signal. A coalesced poller that writes its data: `supersede` on
   install, `isCurrent()` in the read (`useGitlab` by hand).
-- **A settings save goes through `useSettingSave`, never a POST the hook sends itself (#1024).** It covers the five writes `one-home.test.ts` lists; other
+- **A settings save goes through `useSettingSave`, never a POST the hook sends itself (#1024).** It covers the six writes `one-home.test.ts` lists; other
   settings writes (sync intervals, table widths, dashboards, Jira's) keep their own. Only a 4xx is a refusal (`writeFailure`); after any other failure a
   whole-config card stays `locked` until a read succeeds. `useTicks().reset` is no settings save. `hooks/useSettingSave.ts`.
 - **Every client GET goes out through `sendGet(url, read, signal?)` (`client/src/lib/http.ts`), the only file that calls `fetch` (#915).** Never call `fetch`

@@ -12,6 +12,7 @@ import { JiraModule } from './jira/jira.module';
 import { GitlabModule } from './gitlab/gitlab.module';
 import { ReleasesModule } from './releases/releases.module';
 import { TickModule } from './tick/tick.module';
+import { PrMergeModule } from './pr-merge/pr-merge.module';
 import { SettingsModule } from './settings/settings.module';
 import { applySecurityMiddleware } from './security';
 import { clientDistModules } from './static';
@@ -28,6 +29,7 @@ import { clientDistModules } from './static';
     GitlabModule,
     ReleasesModule,
     TickModule,
+    PrMergeModule,
     SettingsModule,
     ...clientDistModules()
   ],

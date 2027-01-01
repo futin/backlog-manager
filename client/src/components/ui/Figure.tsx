@@ -36,8 +36,21 @@ export type FigureTone = 'ink' | 'live' | 'good' | 'warn' | 'bad';
 /* `className` is the page's own LAYOUT class and never a second look — see `Band`'s own note for the contract, which is `Sheet`'s. `cols` stays a prop
    because 3-vs-5 is a fact about the CONTENT (how many cells there are); where the strip stands is a fact about the page, and the two must not be
    confused into one knob. */
-export function FigureStrip({ children, cols = 5, testId, className }: { children: ReactNode; cols?: 3 | 5; testId?: string; className?: string }) {
-  const base = cols === 3 ? 'ui-figure-strip ui-figure-strip-3' : 'ui-figure-strip';
+export function FigureStrip({
+  children,
+  cols = 5,
+  compact = false,
+  testId,
+  className
+}: {
+  children: ReactNode;
+  cols?: 3 | 5;
+  /** Three that stay side by side on a phone, in tighter cells with the unit under the number: the merge log's, which are read against each other. */
+  compact?: boolean;
+  testId?: string;
+  className?: string;
+}) {
+  const base = `ui-figure-strip${cols === 3 ? ' ui-figure-strip-3' : ''}${compact ? ' ui-figure-strip-compact' : ''}`;
   return (
     <div className={className ? `${base} ${className}` : base} data-testid={testId}>
       {children}

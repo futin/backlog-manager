@@ -1226,8 +1226,8 @@ describe('PullRequestsView — a merge syncs its repo (#505)', () => {
     expect(sweeps).toEqual([{ repo: 'futin/y' }]);
     expect(reloadTrackers).toHaveBeenCalledTimes(1);
     expect(reads).toBe(before + 1);
-    // The re-read is the hook's whole tick: `/api/prs` and, beside it, the resolve states (spec 2026-11-17-pr-conflict-resolve-design.md).
-    expect(order).toEqual(['/api/prs/merge', '/api/github/sweep', '/api/prs', '/api/agents/pr-resolve']);
+    // The re-read is the hook's whole tick: `/api/prs` and, beside it, the resolve states (spec 2026-11-17-pr-conflict-resolve-design.md) and the merge job's status.
+    expect(order).toEqual(['/api/prs/merge', '/api/github/sweep', '/api/prs', '/api/agents/pr-resolve', '/api/pr-merge']);
   });
 
   it('an update-branch answered update-requested posts no sweep', async () => {

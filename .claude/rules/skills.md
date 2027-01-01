@@ -1,5 +1,5 @@
 ---
-paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src/tick/tick-breaker.util.ts", "scripts/sync-plugin.mjs"]
+paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src/tick/tick-breaker.util.ts", "server/src/pr-merge/**", "scripts/sync-plugin.mjs"]
 ---
 
 # Rules scoped to these paths — CLAUDE.md repeats only the cross-cutting ones' headlines; a reason is at the enforcing code or in docs/subsystems/invariants.md
@@ -18,6 +18,11 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
 - **`~/.backlog-manager/pr-resolve/` has exactly one writer, `pr-resolve.mjs`; the server only reads it.** The server writes neither outcome nor lock. Its
   copies of the tool's rules (`server/src/agents/pr-resolve.util.ts`) change with the tool. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)
+- **`~/.backlog-manager/pr-merge/` has exactly one writer, `pr-merge.mjs`, and `settings/pr-merge.json` has exactly one, the server.** Write each by temp file
+  plus rename. The script appends a GitHub write to the log right after it, under the lock. Change the settings reader in both copies,
+  `skills/pr-resolve/tools/pr-merge-lib.mjs` and `server/src/pr-merge/pr-merge.util.ts` (`test/guards/pr-merge-twin.test.ts`).
+- **`backlog-orchestrate` is the only skill that merges into a base; `pr-merge.mjs` is no skill's to run.** No skill runs it and no session may: a schedule or
+  a person starts it. It squash-merges on GitHub only, under the rules the user set, and runs no git. Enforced in `skills/pr-resolve/tools/pr-merge.mjs`.
 - **`~/.backlog-manager/resolve-parked/` has exactly one writer, `resolve.mjs`; the server only reads it.** Write the progress file by temp file plus rename.
   The project's lock follows `pr-resolve`'s rules (exclusive create), and is also renewed in place: `ask` and `set` renew it, and a session without it writes
   nothing. Never write the run file. `$BM_RESOLVE_PARKED_HOME` overrides the home. The writer is `skills/backlog-resolve/tools/resolve.mjs`; the states are in

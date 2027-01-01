@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
 import { Chip } from '../../client/src/components/ui/Chip';
+import { readStyles, ruleBlock } from '../helpers/css-rule';
 
 describe('Chip', () => {
   it('is a button at 32 px with the outline variant by default', () => {
@@ -108,6 +109,25 @@ describe('Chip', () => {
     expect(chip).toHaveAttribute('title', 'Open on GitHub');
     expect(chip).not.toHaveAttribute('type');
     expect(chip).not.toHaveAttribute('aria-pressed');
+  });
+
+  it('under `clip` wraps the label so it can be cut to the chip’s row, and leaves other chips as they were', () => {
+    const { unmount } = render(<Chip clip>a-very-long-name</Chip>);
+
+    const chip = screen.getByRole('button', { name: 'a-very-long-name' });
+    expect(chip).toHaveClass('ui-chip-clip');
+    expect(chip.querySelector('.ui-chip-label')?.textContent).toBe('a-very-long-name');
+    unmount();
+
+    render(<Chip>x</Chip>);
+    expect(screen.getByRole('button', { name: 'x' })).not.toHaveClass('ui-chip-clip');
+    expect(document.querySelector('.ui-chip-label')).toBeNull();
+  });
+
+  it('cuts a clipped label with an ellipsis at the width of its row', () => {
+    const css = readStyles();
+    expect(ruleBlock(css, '.ui-chip-clip')).toMatch(/max-width:\s*100%;\s*min-width:\s*0/);
+    expect(ruleBlock(css, '.ui-chip-label')).toMatch(/min-width:\s*0;\s*overflow:\s*hidden;\s*text-overflow:\s*ellipsis/);
   });
 
   it('hides the icon from the accessible name', () => {

@@ -17,6 +17,9 @@ export type ChipSize = 32 | 28;
  * `warn` is the amber `@ N` mention mark (§8.9.7): `.ui-pill-warn`'s tint and ink on the chip base, so a reply that waits on you reads as the same
  * amber the board's other "needs you" pills use rather than a second yellow.
  *
+ * `clip` is for a label with no bound of its own, such as a repo's name: the chip stops at the width of its row and the label is cut with an ellipsis. The
+ * caller passes the full text as `title`.
+ *
  * `pressed` is `aria-pressed`, never a colour alone: a chip that is *on* is a
  * state, and §8's standing rule is that a raised control marks a state rather
  * than a button — so the fill moves and the label does not change colour.
@@ -44,6 +47,7 @@ export type ChipProps = {
   /** The link target, read only under `as: 'a'`; destructured off the pass-through either way so a button never carries one. */
   href?: string;
   icon?: ReactNode;
+  clip?: boolean;
   onClick?: () => void;
   disabled?: boolean;
   title?: string;
@@ -59,10 +63,12 @@ export type ChipProps = {
 } & { [k: `data-${string}`]: string | number | boolean | undefined } & { [k: `aria-${string}`]: string | number | boolean | undefined };
 
 export const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
-  { children, variant = 'outline', size = 32, pressed, as = 'button', href, icon, onClick, disabled, title, type = 'button', ...rest },
+  { children, variant = 'outline', size = 32, pressed, as = 'button', href, icon, clip, onClick, disabled, title, type = 'button', ...rest },
   ref
 ) {
-  const className = ['ui-chip', `ui-chip-${variant}`, size === 28 ? 'ui-chip-28' : 'ui-chip-32', pressed ? 'on' : null].filter(Boolean).join(' ');
+  const className = ['ui-chip', `ui-chip-${variant}`, size === 28 ? 'ui-chip-28' : 'ui-chip-32', clip ? 'ui-chip-clip' : null, pressed ? 'on' : null]
+    .filter(Boolean)
+    .join(' ');
 
   const body = (
     <>
@@ -71,7 +77,7 @@ export const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
           {icon}
         </span>
       )}
-      {children}
+      {clip ? <span className="ui-chip-label">{children}</span> : children}
     </>
   );
 

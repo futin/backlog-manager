@@ -33,6 +33,11 @@ export function Segmented<T extends string | number>({
     label: string;
     disabled?: boolean;
     count?: number;
+    /**
+     * The largest number `count` can reach while the control is on screen: the count reserves that many digits, so a count that gains or loses one cannot move
+     * the segments after it. The merge log's, whose counts follow a repo picker. Absent, the count is as wide as its number.
+     */
+    countMax?: number;
     /** What the short label drops (a repository's full path). */
     title?: string;
     /**
@@ -89,7 +94,10 @@ export function Segmented<T extends string | number>({
           {o.count !== undefined && (
             <>
               {' '}
-              <span className="ui-seg-count">{o.count}</span>
+              {/* `ch` is a digit's width here, the count's figures being tabular. */}
+              <span className="ui-seg-count" style={o.countMax === undefined ? undefined : { display: 'inline-block', minWidth: `${String(o.countMax).length}ch` }}>
+                {o.count}
+              </span>
             </>
           )}
         </button>

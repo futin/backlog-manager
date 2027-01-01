@@ -43,7 +43,10 @@ import { useEffect, useRef } from 'react';
  * Ten since the reply editor: `JiraReplyEditor` (`components/jira/JiraReplyEditor.tsx`) composes `ui/Modal`, its fourth composer, portalled into `.shell`
  * and mounted after the mention modal it opens from, so it ranks above it — joined by construction with nothing here changed.
  *
- * One entry is not a dialog at all, and it is not one of the ten: bug-53's
+ * Eleven since the merge log: `MergeLogModal` (`components/github/MergeLogModal.tsx`) composes `ui/Modal`, its fifth composer, hosted by `PullRequestsView`,
+ * and joined by construction with nothing here changed.
+ *
+ * One entry is not a dialog at all, and it is not one of the eleven: bug-53's
  * `ui/Confirm.tsx`, the inline confirmation the run's Stop opens (as do the claim release, the Jira board sheet's `Delete board`, the Skills card's `×` and the
  * Jira modal's `Stop session`). It paints no
  * scrim and floats over nothing, but it calls this hook while it is drawn,

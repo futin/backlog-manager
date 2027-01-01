@@ -1,7 +1,8 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { fetchPrResolves, fetchPullRequests, refreshPullRequests } from '../lib/prs-api';
 import { useMountedRef } from './useMountedRef';
+import { usePrMergeStatus, type PrMergeStatus } from './usePrMergeStatus';
 import { useRefreshing } from './useRefreshing';
 import type { PrResolveState, PullRequestsPayload } from '../../../shared/types';
 
@@ -33,6 +34,9 @@ export const PRS_POLL_MS = 60_000;
  * no second timer exists for them. The two reads are not equals: the PR read alone decides `error` and what `refresh` resolves, because the page's own error
  * line and the update timer's verdict are both about PRs. A failed resolves read keeps the last `resolves` and says nothing — the server answers it from
  * memory and a file scan, so a failure is the network or a proxy page, which the PR read beside it will already be reporting.
+ *
+ * **The merge job's status rides it too** (`usePrMergeStatus`, `GET /api/pr-merge`): the `Merge log` chip has no clock of its own. The task starts that read
+ * and never waits for it, so a slow one delays nothing here.
  */
 export interface PullRequestsRead {
   data: PullRequestsPayload | null;
@@ -40,6 +44,8 @@ export interface PullRequestsRead {
   refresh: () => Promise<PullRequestsPayload | null>;
   /** Every PR with a live resolve session or an outcome file, from the last resolves read that answered; `[]` until one does. */
   resolves: PrResolveState[];
+  /** The merge job's status and this device's last-seen number. */
+  merge: PrMergeStatus;
   /**
    * Force a read through the same coalesced request (spec §4.7): `repo` names the repo to force, `null` forces every one. Resolves the payload it stored, or
    * `null` as `refresh` does. A press landing while a read is out starts nothing: it parks in one slot and the follow-up the flight queues turns into the
@@ -58,6 +64,7 @@ export function usePullRequests(): PullRequestsRead {
   const [resolves, setResolves] = useState<PrResolveState[]>([]);
   const [pressing, setPressing] = useState<Press | null>(null);
   const mountedRef = useMountedRef();
+  const { payload: mergePayload, seen, markSeen, read: readMerge } = usePrMergeStatus();
   // The press waiting for the next request to start. The task takes it (and clears it) when it begins, so a press that lands during that request's flight
   // is a new slot for the follow-up, never lost and never merged into a POST already on the wire.
   const pendingPress = useRef<Press | null>(null);
@@ -68,8 +75,9 @@ export function usePullRequests(): PullRequestsRead {
     const press = pendingPress.current;
     pendingPress.current = null;
     if (press !== null && mountedRef.current) setPressing(press);
-    // Both reads leave in the same tick, the PR read first. The resolves read's own rejection handler turns a failure into "keep the last", so it can
-    // never reject the `Promise.all` below and land in `error`; the PR read's rejection still does.
+    // All three reads leave in the same tick, the PR read first. The other two turn a failure of their own into "keep the last", so neither can
+    // ever land in `error`; the PR read's rejection still does. The flight waits for the resolves, whose line the rows draw, and not for the merge job's
+    // status (`usePrMergeStatus`).
     const prsRead = press === null ? fetchPullRequests(signal) : refreshPullRequests(press.repo ?? undefined, signal);
     const resolvesRead = fetchPrResolves(signal).then(
       (payload) => {
@@ -77,6 +85,7 @@ export function usePullRequests(): PullRequestsRead {
       },
       () => undefined
     );
+    readMerge();
     try {
       const [fresh] = await Promise.all([prsRead, resolvesRead]);
       // An unmounted page stored nothing, so it resolves nothing either: a payload handed back here would be one no `data` ever held.
@@ -92,7 +101,7 @@ export function usePullRequests(): PullRequestsRead {
       // A press parked during this request is still pending, and the control it drives stays busy until that one answers.
       if (press !== null && mountedRef.current) setPressing(pendingPress.current);
     }
-  }, [mountedRef]);
+  }, [mountedRef, readMerge]);
 
   const refresh = useRefreshing(load, { armed: true, intervalMs: PRS_POLL_MS });
 
@@ -107,5 +116,7 @@ export function usePullRequests(): PullRequestsRead {
     [refresh]
   );
 
-  return { data, error, refresh, resolves, press, pressing };
+  const merge = useMemo(() => ({ payload: mergePayload, seen, markSeen }), [mergePayload, seen, markSeen]);
+
+  return { data, error, refresh, resolves, merge, press, pressing };
 }

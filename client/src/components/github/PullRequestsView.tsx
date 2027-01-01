@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { MergeLogButton } from './MergeLogButton';
+import { MergeLogModal } from './MergeLogModal';
 import { PrBandSub } from './PrBandSub';
 import { PrCards } from './PrCards';
 import { PrList } from './PrList';
@@ -67,6 +69,9 @@ const WARNING_CLOCK_MS = 15_000;
  * unnamed press, and the band sub-line's age reads `refreshing…` for the same press (`PrBandSub`), while every repo control treats an unnamed press as its
  * own. A refused press lands in the context's `error`, which is the page's existing `refresh failed — <error>` line — no second error surface.
  *
+ * **Merge log** (`.claude/DESIGN.md` §8.11). The band's chip left of Refresh, from the provider's `merge` — the status read on the PR poll's own tick. Opening
+ * it marks the newest log entry seen. The page keeps the number it opened with, for splitting the log into new and earlier entries.
+ *
  * **Writes and their outcomes.** A row asks the page to run a write (`write`); the page records the one-line outcome under `<repo>#<number>` — the server's
  * own word through `outcomeLine`, or a refusal's sentence verbatim (`prs-api`'s `errorOf`) — then re-reads, after success AND failure, because a refusal
  * such as a moved head is exactly when the row is out of date. The outcome lives here and not in the row because a write's re-read can take the PR off the
@@ -115,18 +120,29 @@ const WARNING_CLOCK_MS = 15_000;
  * the same cleared outcome before it leaves, a refusal's sentence recorded as an error outcome, and the same re-read after — but a success records NOTHING,
  * because what a started session has to say is the status line under the PR (`PrResolveLine`, `resolving…`), which the re-read's resolves answer draws.
  *
- * No Escape handler here (nothing on this page opens a dialog) and no page switch (the rail's GitHub tree is the only one). The page scrolls in the well
+ * No Escape handler here (the one dialog, the merge log, is `ui/Modal`'s) and no page switch (the rail's GitHub tree is the only one). The page scrolls in the well
  * like Settings and reserves no height, so it reads no strip token at all.
  *
  * Default export, because `App` loads it lazily like every other page.
  */
 export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: () => void }) {
-  const { data, error, refresh, resolves, press, pressing } = usePullRequestsContext();
+  const { data, error, refresh, resolves, merge, press, pressing } = usePullRequestsContext();
   const { status } = useAgents();
   const { reload: reloadTrackers } = useTrackersContext();
   const { items, projects } = useBoard();
   const { runs, starting, remote, remoteStarting } = useOrchestratorRunsContext();
   const now = useNow(true, WARNING_CLOCK_MS);
+  // The seen number as it was when the log was opened, `null` while it is closed. The modal hangs off this and not off the chip, so a switch turned off
+  // elsewhere takes the chip and leaves an open log. A log read as empty has been seen up to 0 (`usePrMergeStatus`), so whatever arrives while it is open is
+  // new. One that could not be read leaves `null`, which draws nothing as new: repairing the file would otherwise draw every old entry so.
+  const [logOpened, setLogOpened] = useState<{ seen: number | null } | null>(null);
+  const openLog = (): void => {
+    // The chip keeps the keyboard's focus behind the scrim, so a second Enter arrives here: the open log keeps the number it opened with.
+    if (logOpened !== null) return;
+    setLogOpened({ seen: merge.seen });
+    const newest = merge.payload?.newest ?? null;
+    if (newest !== null) merge.markSeen(newest);
+  };
 
   const [outcomes, setOutcomes] = useState<Record<string, PrOutcome>>({});
   const [marks, setMarks] = useState<Record<string, UpdateMark>>({});
@@ -415,6 +431,7 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
       >
         {counted && (
           <div className="prs-switch">
+            <MergeLogButton payload={merge.payload} now={now} onOpen={openLog} />
             {/* The band's Refresh (spec §4.7, mock `B-Track.dc.html` `.ph` chips): busy only for its own, unnamed press — a repo's press re-reads one repo
                 and leaves this chip enabled. The arc turns in `.prs-spin`, which stops under reduced motion. */}
             <Chip
@@ -481,6 +498,9 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
             </>
           )}
         </>
+      )}
+      {logOpened !== null && (
+        <MergeLogModal openedSeen={logOpened.seen} markSeen={merge.markSeen} now={now} onClose={() => setLogOpened(null)} />
       )}
     </div>
   );

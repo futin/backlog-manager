@@ -85,6 +85,18 @@ test('takeLock: stale by age at the 3 h boundary', (t) => {
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).sessionId, 's1');
 });
 
+test('takeLock: `ttlMs` replaces the 3 h age limit', (t) => {
+  const ttlMs = 15 * 60 * 1000;
+  const claim = (age) => takeLock(lockAt(tmp(t), 's1', NOW - age), { sessionId: 's2', now: NOW, reclaim: null, ttlMs });
+  assert.deepEqual(claim(ttlMs - 1000), { taken: false });
+  assert.deepEqual(claim(ttlMs), { taken: false });
+  assert.deepEqual(claim(ttlMs + 1000), { taken: true, recovered: true });
+  // A lock that does not parse is judged by its mtime, against the same limit.
+  const file = path.join(tmp(t), 'k.lock');
+  fs.writeFileSync(file, 'garbage');
+  assert.deepEqual(takeLock(file, { sessionId: 's2', now: Date.now() + ttlMs + 60_000, reclaim: null, ttlMs }), { taken: true, recovered: true });
+});
+
 test('takeLock: reclaim matches the recorded session; a null never matches', (t) => {
   const dir = tmp(t);
   const file = lockAt(dir, 's1', NOW);

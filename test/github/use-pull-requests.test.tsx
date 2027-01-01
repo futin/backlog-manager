@@ -55,9 +55,9 @@ function hungUntilAborted(_url: string, init?: RequestInit): Promise<Response> {
 const realFetch = global.fetch;
 
 /**
- * Each tick reads `GET /api/prs` AND `GET /api/agents/pr-resolve` (spec 2026-11-17-pr-conflict-resolve-design.md). The cases below that pin the PR read's
- * own cadence hand their stub to `routed`, which answers the resolves read on its own (`resolveCalls`, `answerResolves`) so `fn`'s count and its
- * `mockImplementationOnce` sequence stay the PR read's alone.
+ * Each tick reads `GET /api/prs`, `GET /api/agents/pr-resolve` AND `GET /api/pr-merge` (spec 2026-11-17-pr-conflict-resolve-design.md). The cases below that
+ * pin the PR read's own cadence hand their stub to `routed`, which answers the resolves read on its own (`resolveCalls`, `answerResolves`) so `fn`'s count and
+ * its `mockImplementationOnce` sequence stay the PR read's alone.
  */
 let resolveCalls: number;
 let answerResolves: () => Promise<Response>;
@@ -67,6 +67,8 @@ const routed = (fn: jest.Mock): typeof fetch =>
       resolveCalls += 1;
       return answerResolves();
     }
+    // The third read of a tick, the merge job's status: refused, which keeps it out of every count here. Its own cases are `test/pr-merge`'s.
+    if (String(args[0]).startsWith('/api/pr-merge')) return Promise.resolve(res(500, {}));
     return fn(...args) as Promise<Response>;
   }) as typeof fetch;
 
@@ -119,7 +121,7 @@ describe('usePullRequests', () => {
   it.each([
     ['a plain tick', '/api/prs', false],
     ['a press', '/api/prs/refresh', true]
-  ])('aborts both requests of %s with no answer in POLL_FETCH_TIMEOUT_MS', async (_label, url, pressed) => {
+  ])('aborts every request of %s with no answer in POLL_FETCH_TIMEOUT_MS', async (_label, url, pressed) => {
     const fn = jest.fn(hungUntilAborted);
     const settled = jest.fn(() => Promise.resolve(res(200, { ...payload('futin/x'), resolves: [] })));
     global.fetch = settled as unknown as typeof fetch;
@@ -129,10 +131,10 @@ describe('usePullRequests', () => {
 
     act(() => void (pressed ? result.current.press('futin/x') : result.current.refresh()));
     await advance(POLL_FETCH_TIMEOUT_MS - 1);
-    expect(fn.mock.calls.map(([asked]) => asked)).toEqual([url, '/api/agents/pr-resolve']);
-    expect(fn.mock.calls.map(([, init]) => init?.signal?.aborted)).toEqual([false, false]);
+    expect(fn.mock.calls.map(([asked]) => asked)).toEqual([url, '/api/agents/pr-resolve', '/api/pr-merge']);
+    expect(fn.mock.calls.map(([, init]) => init?.signal?.aborted)).toEqual([false, false, false]);
     await advance(1);
-    expect(fn.mock.calls.slice(0, 2).map(([, init]) => init?.signal?.aborted)).toEqual([true, true]);
+    expect(fn.mock.calls.slice(0, 3).map(([, init]) => init?.signal?.aborted)).toEqual([true, true, true]);
     expect(result.current.error).toBe('no answer in 60 s');
     expect(result.current.pressing).toBeNull();
     expect(result.current.data).toMatchObject(payload('futin/x'));
@@ -362,7 +364,7 @@ describe('usePullRequests', () => {
     expect(result.current.data).toEqual(payload('futin/mounted'));
   });
 
-  it('one tick issues one /api/prs and one /api/agents/pr-resolve, and returns the resolves beside the rows', async () => {
+  it('one tick issues one each of /api/prs, /api/agents/pr-resolve and /api/pr-merge, and returns the resolves beside the rows', async () => {
     const live: PrResolveState = { repo: 'futin/x', number: 5, live: { sessionId: 's1' }, outcome: null };
     const fn = jest.fn((input: RequestInfo | URL) =>
       Promise.resolve(String(input) === '/api/agents/pr-resolve' ? res(200, { resolves: [live] }) : res(200, payload('futin/x')))
@@ -371,10 +373,11 @@ describe('usePullRequests', () => {
     const { result } = renderHook(() => usePullRequests());
     expect(result.current.resolves).toEqual([]);
     await flush();
-    expect(fn.mock.calls.map((c) => String(c[0]))).toEqual(['/api/prs', '/api/agents/pr-resolve']);
+    const tick = ['/api/prs', '/api/agents/pr-resolve', '/api/pr-merge'];
+    expect(fn.mock.calls.map((c) => String(c[0]))).toEqual(tick);
     expect(result.current.resolves).toEqual([live]);
     await advance(PRS_POLL_MS);
-    expect(fn.mock.calls.map((c) => String(c[0]))).toEqual(['/api/prs', '/api/agents/pr-resolve', '/api/prs', '/api/agents/pr-resolve']);
+    expect(fn.mock.calls.map((c) => String(c[0]))).toEqual([...tick, ...tick]);
   });
 
   it('a 500 on the resolves read keeps the previous resolves and leaves error null; refresh still resolves the PR payload', async () => {

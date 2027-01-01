@@ -35,6 +35,7 @@ const ROWS = [
   { script: 'scripts/ci-scope.mjs', args: ['--dry-run', '--files', 'README.md'], status: 0, output: 'ci-scope: docs-only' },
   { script: 'scripts/test-tmpdir.mjs', args: [PROBE], status: 0, output: 'probe-through-a-link' },
   { script: 'skills/pr-resolve/tools/pr-resolve.mjs', args: ['zzz-nope'], status: 2, output: 'unknown subcommand' },
+  { script: 'skills/pr-resolve/tools/pr-merge.mjs', args: ['--zzz-nope'], status: 2, output: 'usage: pr-merge.mjs' },
   { script: 'skills/backlog-execute/tools/low-risk.mjs', args: [], status: 2, output: 'usage: low-risk.mjs' },
   { script: 'skills/backlog-execute/tools/carry.mjs', args: [], status: 2, output: 'usage: carry.mjs' },
   { script: 'skills/backlog-resolve/tools/resolve.mjs', args: [], status: 2, output: 'usage: resolve.mjs' }

@@ -321,7 +321,7 @@ describe('one home per copied behaviour (#658)', () => {
     hands the function to `useSettingSave`, which is why the rule looks for a CALL and passes a reference.
   */
   const SAVE_HOME = 'client/src/hooks/useSettingSave.ts';
-  const SETTING_WRITE = /\b(updateTickConfig|updateWatchdogConfig|updateTimeZone|updateReviewSetting|updateHeadlessSetting)\s*\(/;
+  const SETTING_WRITE = /\b(updateTickConfig|updateWatchdogConfig|updateTimeZone|updateReviewSetting|updateHeadlessSetting|updatePrMergeConfig)\s*\(/;
 
   function settingWriters(files: readonly { name: string; src: string }[]): string[] {
     return files.flatMap(({ name, src }) => {
@@ -332,9 +332,10 @@ describe('one home per copied behaviour (#658)', () => {
 
   it('a settings write is called by useSettingSave.ts only (#1024)', () => {
     const files = sourceFiles(join(CLIENT, 'hooks')).map((file) => ({ name: rel(file), src: readFileSync(file, 'utf8') }));
-    // Each of the five still hands its write over, so a renamed function cannot leave the rule looking for nothing.
+    // Each of the six still hands its write over, so a renamed function cannot leave the rule looking for nothing.
     const handed = files.flatMap(({ src }) => [...stripComments(src).matchAll(/\bwrite: (\w+),/g)].map((m) => m[1]));
-    expect(handed.sort()).toEqual(['updateHeadlessSetting', 'updateReviewSetting', 'updateTickConfig', 'updateTimeZone', 'updateWatchdogConfig']);
+    const writes = ['updateHeadlessSetting', 'updatePrMergeConfig', 'updateReviewSetting', 'updateTickConfig', 'updateTimeZone', 'updateWatchdogConfig'];
+    expect(handed.sort()).toEqual(writes);
     for (const write of handed) expect(SETTING_WRITE.test(`${write}(`)).toBe(true);
     expect(settingWriters(files)).toEqual([]);
   });

@@ -184,8 +184,8 @@ services:
       # The one directory the server itself writes files in — each project's
       # pause or stop request under orchestrator-control/
       # (pause-control.util.ts), tick.json (tick/tick-breaker.util.ts),
-      # review.json (settings/review-config.util.ts) and headless.json, plus
-      # the first-boot import's rename of every file whose state moved to
+      # review.json (settings/review-config.util.ts), headless.json and
+      # pr-merge.json (pr-merge/pr-merge.util.ts), plus the first-boot import's rename of every file whose state moved to
       # MongoDB (watchdog, tracker-sync, gitlab-sync, jira, jira-links,
       # jira-mentions, dashboards and timezone .json to <name>.migrated-<ISO>;
       # the server no longer writes those). The whole directory has to stay

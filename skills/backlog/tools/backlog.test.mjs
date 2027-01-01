@@ -4429,6 +4429,8 @@ const CLI_SOURCES = {
   'review.mjs': fileURLToPath(new URL('../../backlog-review/tools/review.mjs', import.meta.url)),
   // pr-resolve's CLI. Every subcommand prints one JSON line a headless session reads off a pipe.
   'pr-resolve.mjs': fileURLToPath(new URL('../../pr-resolve/tools/pr-resolve.mjs', import.meta.url)),
+  // The merge job. A scheduler reads its output off a pipe and keeps the last lines of it, which are the ones a truncation would cut.
+  'pr-merge.mjs': fileURLToPath(new URL('../../pr-resolve/tools/pr-merge.mjs', import.meta.url)),
   // backlog-execute's classifier. It prints one JSON verdict line a skill reads off a pipe, so the same truncation guard applies.
   'low-risk.mjs': fileURLToPath(new URL('../../backlog-execute/tools/low-risk.mjs', import.meta.url)),
   // backlog-execute's carrier. Its one JSON line lists every commit and path a parked item holds, so it can outgrow a pipe's buffer.
@@ -4467,6 +4469,7 @@ const ENTRY_SHAPES = {
   'tick.mjs': ['process.exitCode = await main('],
   'review.mjs': ['process.exitCode = main('],
   'pr-resolve.mjs': ['process.exitCode = main('],
+  'pr-merge.mjs': ['process.exitCode = main('],
   'low-risk.mjs': ['process.exitCode = main('],
   'carry.mjs': ['process.exitCode = main('],
   'resolve.mjs': ['process.exitCode = main('],

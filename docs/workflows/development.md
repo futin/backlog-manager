@@ -90,12 +90,12 @@ inside tailscaled, which drifts. That serve is also the only thing that makes `a
 
 `~/.backlog-manager` and the project tree come in **read-only**, at their host paths, because the registry stores absolute host paths and they have to mean the
 same thing inside. One nested mount is read-write: `~/.backlog-manager/settings`, the only directory the server itself writes files in (the run control
-requests, `tick.json`, `review.json`, `headless.json` and the first-boot import's `.migrated-<ISO>` renames); all other state is in the `mongo` compose service,
-a one-member replica set the server reaches at `mongo:27017` and never waits for. The image also carries `git` and a system-config `safe.directory` — see
-Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:27018` unless `BM_MONGO_URL` says otherwise, so `pnpm run docker:up` must have
-started it once. The host API does not read `BM_MONGO_PORT`, which moves only the host side of compose's publish: move it and `BM_MONGO_URL` has to move with
-it. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE` moves it only when it is set for both the server and the shell that runs the
-skill.
+requests, `tick.json`, `review.json`, `headless.json`, `pr-merge.json` and the first-boot import's `.migrated-<ISO>` renames); the server's other state is in
+the `mongo` compose service, a one-member replica set the server reaches at `mongo:27017` and never waits for. The image also carries `git` and a system-config
+`safe.directory` — see Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:27018` unless `BM_MONGO_URL` says otherwise, so
+`pnpm run docker:up` must have started it once. The host API does not read `BM_MONGO_PORT`, which moves only the host side of compose's publish: move it and
+`BM_MONGO_URL` has to move with it. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE` moves it only when it is set for both the
+server and the shell that runs the skill.
 
 A second tree comes in read-only the same way: `BM_JIRA_REPO_ROOT` (default `~/Documents/timify-projects`), the repos a Jira project is mapped to in Setup →
 Repositories. The server never writes them — `jira.mjs worktree` does, on the host. A host path that does not exist is created by Docker's bind mount as an
