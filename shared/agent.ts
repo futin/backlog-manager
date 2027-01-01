@@ -670,6 +670,16 @@ export const EXECUTE_HELD_REASON = 'an execute branch or worktree already holds 
 export const HOLD_REASON = 'a run stopped this item for a person — clear the hold first';
 
 /**
+ * `reason` while the item carries a mark that gates an execute AND is groomed, else null: the one home of "a mark speaks for a groomed item only", read by
+ * every rung of `itemLadderBlock` but in-review. The next step of an ungroomed item is a groom, which is how each of these marks is answered or made moot, so
+ * a rung that refused it would refuse its own way out (#1124: the unvetted sentence asked for the groom it blocked). `=== true`, so an idea, a refactor and a
+ * rejected item (`groomed: null`) are never refused either. Every execute is still refused, since `deriveAction` answers `execute` for a groomed item alone.
+ */
+function groomedBlock(item: Pick<BacklogItem, 'groomed'>, marked: boolean, reason: string): string | null {
+  return marked && item.groomed === true ? reason : null;
+}
+
+/**
  * Why this item cannot be executed because an orchestrator run stopped it for a person and nobody has cleared that, or null. Without this rung the item reads
  * ready again the moment the run ends, and the next run stops at the same worktree or the same question.
  *
@@ -677,7 +687,7 @@ export const HOLD_REASON = 'a run stopped this item for a person — clear the h
  * in its way. A `Pick` rather than a whole item, because the Orchestrate sheet asks it of rows too.
  */
 export function holdBlock(item: Pick<BacklogItem, 'hold' | 'groomed'>): string | null {
-  return item.hold !== undefined && item.groomed === true ? HOLD_REASON : null;
+  return groomedBlock(item, item.hold !== undefined, HOLD_REASON);
 }
 
 /**
@@ -694,7 +704,7 @@ export const COMMENTS_UNREAD_REASON = 'the comments on this issue have not been 
  * either.
  */
 export function commentsUnreadBlock(item: Pick<BacklogItem, 'commentsUnread' | 'groomed'>): string | null {
-  return item.commentsUnread === true && item.groomed === true ? COMMENTS_UNREAD_REASON : null;
+  return groomedBlock(item, item.commentsUnread === true, COMMENTS_UNREAD_REASON);
 }
 
 /**
@@ -705,15 +715,18 @@ export function commentsUnreadBlock(item: Pick<BacklogItem, 'commentsUnread' | '
 export const UNVETTED_REASON = 'filed from outside the repo — groom it to vet the plan';
 
 /**
- * Why this item cannot be dispatched because it is a tracker bug or task filed from outside the repository whose body no trusted groom has pinned, or null.
+ * Why this item cannot be executed because it is a tracker bug or task filed from outside the repository whose body no trusted groom has pinned, or null.
  * `mapIssue` derives `unvetted` from the issue author's `author_association` and the pin a groom's `body` write leaves in its claim; without this rung an
  * outsider who fills in `## Plan` would have it executed on this machine, and an edit after the groom would be executed unread.
  *
- * Per-item, a rung of `itemLadderBlock`, which holds the order and says why this one reads before plan-review. Reads the flag alone, like both neighbours; a
- * files item never carries it.
+ * It speaks for a groomed item alone, by `groomedBlock`'s rule: the groom it asks for is what writes the pin. The flag itself stays on an ungroomed item,
+ * because who vouched for a body is a fact about the body.
+ *
+ * Per-item, a rung of `itemLadderBlock`, which holds the order and says why this one reads before plan-review. Never re-checks the source; a files item never
+ * carries the flag.
  */
 export function unvettedBlock(item: BacklogItem): string | null {
-  return item.unvetted === true ? UNVETTED_REASON : null;
+  return groomedBlock(item, item.unvetted === true, UNVETTED_REASON);
 }
 
 /**
@@ -724,16 +737,19 @@ export function unvettedBlock(item: BacklogItem): string | null {
 export const PLAN_REVIEW_REASON = 'this plan awaits review';
 
 /**
- * Why this item cannot be dispatched because its plan was written unattended and no person has approved it yet, or null. A tracker issue carries
+ * Why this item cannot be executed because its plan was written unattended and no person has approved it yet, or null. A tracker issue carries
  * `planReview` while its `plan-review` label is on, a files item while its frontmatter has a `plan-review:` line (read by presence, as `runner-fix:` is): the
  * tick's groom adds the mark in the one write that wrote the plan, and a person removes it to approve the plan for execution. Without this rung a groomed
  * item with an unreviewed plan reads ready to every gate, and a click would execute a plan nobody has read.
  *
- * Per-item, the last rung of `itemLadderBlock`, which holds the order. Like `inReviewBlock`, this reads the flag alone and never re-checks the source: the
- * board reads the files mark from the working tree, so a line deleted but not yet committed still disables Run, the conservative direction.
+ * It speaks for a groomed item alone, by `groomedBlock`'s rule: a marked item with no plan (its body was edited, or the mark was set by hand) has nothing to
+ * review, and is groomed next.
+ *
+ * Per-item, the last rung of `itemLadderBlock`, which holds the order. Like `inReviewBlock`, this never re-checks the source: the board reads the files mark
+ * from the working tree, so a line deleted but not yet committed still disables Run, the conservative direction.
  */
 export function planReviewBlock(item: BacklogItem): string | null {
-  return item.planReview === true ? PLAN_REVIEW_REASON : null;
+  return groomedBlock(item, item.planReview === true, PLAN_REVIEW_REASON);
 }
 
 /**
@@ -746,6 +762,10 @@ export function planReviewBlock(item: BacklogItem): string | null {
  * - **The hold next:** it is a decision about work a run already began, and vetting or approving the plan would not make it.
  * - **Unread comments with it:** they mean the hold is not known, so the reader hears that before a mark on the plan.
  * - **Unvetted before plan-review:** approving a plan does not vet it, so an item carrying both must say the reason the approval would not clear.
+ *
+ * In-review is the one rung that refuses a groom too, because a groom would rewrite the plan of finished work while it waits on its PR. The last four go
+ * through `groomedBlock`, and the caller reads execute-held for an execute alone. `test/agents/agents-shared.test.ts` reads the rungs out of this function
+ * and holds a new one to that.
  *
  * The rungs outside it each need something the item alone does not carry: `dispatchBlock`/`dispatchGate` the status, `progressBlock` a clock (and it is the
  * client's alone), `runClaimBlock` the run payload, `syncOffBlock` the poller. The ladder as a whole reads after the project-level blocks and before the run

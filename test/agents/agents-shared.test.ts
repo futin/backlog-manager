@@ -43,6 +43,7 @@ import {
   watchdogFailing,
   watchdogStoodDown
 } from '../../shared/agent';
+import * as agentModule from '../../shared/agent';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import rawFixture from '../fixtures/orchestrator-run.json';
@@ -1335,13 +1336,19 @@ describe('isExecuteFinish', () => {
  */
 describe('planReviewBlock', () => {
   it('names the awaited review for an item carrying the flag', () => {
-    expect(planReviewBlock(fakeItem({ planReview: true }))).toBe('this plan awaits review');
+    expect(planReviewBlock(fakeItem({ planReview: true, groomed: true }))).toBe('this plan awaits review');
     expect(PLAN_REVIEW_REASON).toBe('this plan awaits review');
   });
 
+  /* The mark is about a plan, so on an item that has none (its body was edited, or the label was set by hand) it stands in the way of nothing. */
+  it('is null for an item that is not groomed, so it can still be groomed', () => {
+    expect(planReviewBlock(fakeItem({ planReview: true, groomed: false }))).toBeNull();
+    expect(planReviewBlock(fakeItem({ planReview: true, groomed: null }))).toBeNull();
+  });
+
   it('is null for an item without the flag', () => {
-    expect(planReviewBlock(fakeItem())).toBeNull();
-    expect(planReviewBlock(fakeItem({ source: 'github' }))).toBeNull();
+    expect(planReviewBlock(fakeItem({ groomed: true }))).toBeNull();
+    expect(planReviewBlock(fakeItem({ source: 'github', groomed: true }))).toBeNull();
   });
 
   /* The in-review twin's twin: `orchestrate.mjs` cannot import this module, so its gate carries a hand-kept copy of the sentence, and this keeps the "one
@@ -1431,14 +1438,49 @@ describe('itemLadderBlock', () => {
     ['comments unread over unvetted and plan-review', { commentsUnread: true, groomed: true, unvetted: true, planReview: true }, null, COMMENTS_UNREAD_REASON],
     ['hold over unvetted', { ...hold, unvetted: true }, null, HOLD_REASON],
     ['hold over plan-review', { ...hold, planReview: true }, null, HOLD_REASON],
-    ['plan-review alone', { planReview: true }, null, PLAN_REVIEW_REASON],
-    ['unvetted over plan-review', { unvetted: true, planReview: true }, null, UNVETTED_REASON],
-    ['held over unvetted and plan-review', { unvetted: true, planReview: true }, held, EXECUTE_HELD_REASON],
-    ['in-review over unvetted and plan-review', { inReview: true, unvetted: true, planReview: true }, null, IN_REVIEW_REASON],
-    ['in-review over held', { inReview: true, unvetted: true, planReview: true }, held, IN_REVIEW_REASON],
-    ['in-review-no-pr over unvetted and plan-review', { inReview: true, inReviewNoPr: true, unvetted: true, planReview: true }, null, IN_REVIEW_NO_PR_REASON]
+    ['plan-review alone', { planReview: true, groomed: true }, null, PLAN_REVIEW_REASON],
+    ['unvetted over plan-review', { unvetted: true, planReview: true, groomed: true }, null, UNVETTED_REASON],
+    ['held over unvetted and plan-review', { unvetted: true, planReview: true, groomed: true }, held, EXECUTE_HELD_REASON],
+    ['in-review over unvetted and plan-review', { inReview: true, unvetted: true, planReview: true, groomed: true }, null, IN_REVIEW_REASON],
+    ['in-review over held', { inReview: true, unvetted: true, planReview: true, groomed: true }, held, IN_REVIEW_REASON],
+    [
+      'in-review-no-pr over unvetted and plan-review',
+      { inReview: true, inReviewNoPr: true, unvetted: true, planReview: true, groomed: true },
+      null,
+      IN_REVIEW_NO_PR_REASON
+    ],
+    ['unvetted on an ungroomed item', { unvetted: true, groomed: false }, null, null],
+    ['plan-review on an ungroomed item', { planReview: true, groomed: false }, null, null],
+    ['unvetted and plan-review on an ungroomed item', { unvetted: true, planReview: true, groomed: false }, null, null],
+    ['in-review on an ungroomed unvetted item', { inReview: true, unvetted: true, groomed: false }, null, IN_REVIEW_REASON]
   ])('%s', (_name, flags, executeHeld, expected) => {
     expect(itemLadderBlock(fakeItem(flags), executeHeld)).toBe(expected);
+  });
+
+  /* The next step of an ungroomed item is a groom, and a mark that gates an execute must not refuse the one action that answers it (#1124: two rungs did).
+     The rungs are read out of the ladder's own source, so one added later is held to this without anybody adding it here; a rung that has to refuse a groom
+     joins `REFUSES_A_GROOM` with its reason. */
+  describe('its rungs leave a groom alone', () => {
+    const REFUSES_A_GROOM: Record<string, string> = {
+      inReviewBlock: 'finished work waits on a PR, and a groom would rewrite the plan under that review'
+    };
+    const source = readFileSync(join(__dirname, '..', '..', 'shared', 'agent.ts'), 'utf8');
+    const body = /export function itemLadderBlock\([^)]*\)[^{]*\{([\s\S]*?)\n\}/.exec(source)?.[1] ?? '';
+    const rungs = [...body.matchAll(/\b(\w+Block)\(item\)/g)].map((m) => m[1]);
+    const marked = fakeItem({ source: 'github', groomed: false, hold: HOLD, commentsUnread: true, unvetted: true, planReview: true, inReview: true });
+    const ask = (name: string): string | null => (agentModule as unknown as Record<string, (item: BacklogItem) => string | null>)[name](marked);
+
+    it('finds the rungs in the source, every exception among them', () => {
+      expect(rungs).toEqual(expect.arrayContaining(['holdBlock', 'unvettedBlock', 'planReviewBlock', ...Object.keys(REFUSES_A_GROOM)]));
+    });
+
+    it.each(rungs.filter((name) => !(name in REFUSES_A_GROOM)))('%s is null for an ungroomed item that carries every mark', (name) => {
+      expect(ask(name)).toBeNull();
+    });
+
+    it.each(Object.entries(REFUSES_A_GROOM))('%s does refuse it: %s', (name) => {
+      expect(ask(name)).not.toBeNull();
+    });
   });
 
   /* The source guard the table cannot be: a reader that goes back to composing the rungs by hand keeps every behaviour test green until the order moves, and
@@ -1470,13 +1512,19 @@ describe('itemLadderBlock', () => {
  */
 describe('unvettedBlock', () => {
   it('names the vetting a groom gives for an item carrying the flag', () => {
-    expect(unvettedBlock(fakeItem({ unvetted: true }))).toBe('filed from outside the repo — groom it to vet the plan');
+    expect(unvettedBlock(fakeItem({ unvetted: true, groomed: true }))).toBe('filed from outside the repo — groom it to vet the plan');
     expect(UNVETTED_REASON).toBe('filed from outside the repo — groom it to vet the plan');
   });
 
+  /* The sentence asks for a groom, so it must never be what refuses one (#1124). */
+  it('is null for an item that is not groomed, so it can still be groomed', () => {
+    expect(unvettedBlock(fakeItem({ unvetted: true, groomed: false }))).toBeNull();
+    expect(unvettedBlock(fakeItem({ unvetted: true, groomed: null }))).toBeNull();
+  });
+
   it('is null for an item without the flag', () => {
-    expect(unvettedBlock(fakeItem())).toBeNull();
-    expect(unvettedBlock(fakeItem({ source: 'github', planReview: true }))).toBeNull();
+    expect(unvettedBlock(fakeItem({ groomed: true }))).toBeNull();
+    expect(unvettedBlock(fakeItem({ source: 'github', planReview: true, groomed: true }))).toBeNull();
   });
 
   it('is the same sentence the orchestrator gate carries by hand', () => {

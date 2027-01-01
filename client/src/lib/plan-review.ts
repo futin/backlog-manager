@@ -23,7 +23,8 @@ export interface PlanReviewTally {
  * agree — `planReviewTally` below (the band chip's count), the Board's `Awaiting review` filter (`BoardView`'s `matches`), and `PlanApprove` (whether the
  * modal offers Approve) — so all three mean one pile. The filtered board can still show fewer
  * than the chip counts: the Board's age filter applies on top, so a marked bug that has aged into Archive is counted, missing from the board, and approved in
- * Archive (#848). Not `shared/agent.ts`'s `planReviewBlock`, which reads the mark alone, without the status, and is shared with the server's dispatch gate.
+ * Archive (#848). Not `shared/agent.ts`'s `planReviewBlock`, which is shared with the server's dispatch gate, never reads the status, and speaks for a groomed
+ * item only: a marked item whose plan is gone is groomed next, and is still counted here until somebody lifts the mark.
  */
 export function awaitsPlanReview(item: BacklogItem): boolean {
   return item.status === 'open' && item.planReview === true;

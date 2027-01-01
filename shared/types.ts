@@ -358,7 +358,8 @@ export interface BacklogItem {
    * and not a `MEMBER`/`COLLABORATOR` the poller has seen GitHub grant write access (#595) — and no claim on it carries a `pin` equal to the hash of the body
    * as it is now. On a public repo anybody can file an issue
    * and edit the body they filed, so `groomed` — derived from headings alone — would otherwise hand an outsider's `## Plan` to every execute gate. Every gate
-   * that reads `planReview` reads this too, one rung before it (`unvettedBlock`), and a trusted groom's `body` write is the one thing that lifts it.
+   * that reads `planReview` reads this too, one rung before it (`unvettedBlock`), and a trusted groom's `body` write is the one thing that lifts it. So no
+   * gate refuses a groom for it: the flag is set on an ungroomed item too, and only stops an execute.
    *
    * **Optional, `true` or absent, and never `false`,** by `planReview`'s rule, with ONE writer: `server/src/tracker/map-issue.ts`. A files item never carries
    * it — a file reaches `backlog/` only through a commit, and a commit is already the repository's own vetting.

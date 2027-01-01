@@ -815,6 +815,8 @@ capture whatever edit came between. No session or no such claim writes no pin an
 **What a reader does.** `groomed` keeps meaning headings only, since folding vetting into it would draw a filled-in bug as ungroomed, which is false; `unvetted`
 is a separate rung, ABOVE `planReview`, since approving a plan does not vet it, and removing `plan-review` pins nothing. Every execute gate refuses the item,
 and all but the tick, which passes over it in silence, say `filed from outside the repo — groom it to vet the plan`; vetting it is a groom that holds the claim.
+So a groom is never refused for the flag: the board's and the server's ladder (`itemLadderBlock`) read it, like `planReview`, on a groomed item only. An item
+that arrives with its headings already filled in derives `execute`, so the board refuses it and offers no groom; `/backlog-groom <id>` in a session vets it.
 `GET /api/items/body` answers from the cache the flag is derived from, never a fresh read, so it serves no edit that the flag has not seen.
 
 ## An item a run stopped for a person is held until the user clears it

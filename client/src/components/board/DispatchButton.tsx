@@ -55,7 +55,8 @@ export function dispatchAvailable(item: BacklogItem, status: AgentsStatus | null
  * the `plan-review` label or frontmatter line backlog-tick sets, rendered
  * exactly as the in-review one is — a ladder rung, nothing visual of its own,
  * so no DESIGN.md subsection of its own either; the five after `progressBlock` this file reads as
- * one answer, `itemLadderBlock`, which holds their order), and an
+ * one answer, `itemLadderBlock`, which holds their order; the last four of them
+ * speak for a groomed item only, so none of them ever disables a groom), and an
  * orchestrator run has already claimed this item (handed in as `runBlock`,
  * because nothing in the item file or the status payload can know it). All
  * eight disable with their reason; see the comment above `gateBlock` below for

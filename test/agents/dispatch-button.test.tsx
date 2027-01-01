@@ -358,6 +358,27 @@ describe('DispatchButton', () => {
     });
   });
 
+  /* #1124: both marks are about a plan. An item with no plan yet is groomed next, and for an outsider's issue that groom is the vetting the reason asks for. */
+  it('still offers groom on an ungroomed bug filed from outside the repo', async () => {
+    const onDispatch = jest.fn();
+    render(<DispatchButton item={fakeItem({ source: 'github', section: 'bugs', groomed: false, unvetted: true })} status={READY} onDispatch={onDispatch} />);
+    const btn = screen.getByRole('button', { name: 'groom' });
+    expect(btn).not.toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(btn);
+    expect(onDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers groom, not Review plan, on an ungroomed bug that carries the plan-review mark', async () => {
+    const onDispatch = jest.fn();
+    const item = fakeItem({ source: 'github', section: 'bugs', groomed: false, planReview: true });
+    render(<DispatchButton item={item} status={READY} onDispatch={onDispatch} onReview={() => {}} />);
+    expect(screen.queryByTestId('review-plan')).toBeNull();
+    const btn = screen.getByRole('button', { name: 'groom' });
+    expect(btn).not.toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(btn);
+    expect(onDispatch).toHaveBeenCalledTimes(1);
+  });
+
   it("prefers the plan-review reason over a run's when an item carries both", () => {
     render(
       <DispatchButton
