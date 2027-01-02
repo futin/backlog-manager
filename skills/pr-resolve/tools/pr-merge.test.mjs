@@ -582,6 +582,46 @@ test('the lock is gone after a run, and after a run that threw', (t) => {
   assert.equal(fs.existsSync(path.join(m.home, 'lock')), false);
 });
 
+// A schedule's page shows only the last line of a run, so a run over several repos ends with what it did in all of them.
+test('several repos: the last line is the total, with the merged PRs named', (t) => {
+  const m = machine(t, {
+    settings: { enabled: true, repos: ['acme/api', 'acme/web', 'acme/zoo'] },
+    repos: { 'acme/api': { prs: [pr(1), pr(2)] }, 'acme/web': { prs: [pr(3), behindPr(4)] }, 'acme/zoo': { prs: [runningPr(5)] } },
+  });
+  const r = m.run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.lines.length, 4, r.stdout);
+  assert.equal(r.lines[2], 'acme/zoo: merged 0, updated 0, waiting 1, needs you 0');
+  assert.equal(r.lines.at(-1), 'all 3 repos: merged 3 (acme/api#1, acme/api#2, acme/web#3), updated 1, waiting 1, needs you 0');
+});
+
+test('several repos with nothing to do: the total says so and names nothing', (t) => {
+  const m = machine(t, { settings: { enabled: true, repos: ['acme/api', 'acme/web'] }, repos: { 'acme/api': { prs: [] }, 'acme/web': { prs: [] } } });
+  assert.equal(m.run().lines.at(-1), 'all 2 repos: merged 0, updated 0, waiting 0, needs you 0');
+});
+
+test('one repo prints no total', (t) => {
+  assert.deepEqual(machine(t).run().lines, ['acme/web: merged 1, updated 0, waiting 0, needs you 0']);
+});
+
+test('the total says how many repos it does not cover', (t) => {
+  const m = machine(t, {
+    settings: { enabled: true, repos: ['acme/api', 'acme/web'] },
+    repos: { 'acme/api': { fail: 'Could not resolve to a Repository' }, 'acme/web': { prs: [pr(1)] } },
+  });
+  assert.equal(m.run().lines.at(-1), '1 of 2 repos: merged 1 (acme/web#1), updated 0, waiting 0, needs you 0');
+});
+
+test('the total names a merge settled from an earlier run, and the needs list still comes after it', (t) => {
+  const m = machine(t, {
+    settings: { enabled: true, repos: ['acme/api', 'acme/web'] },
+    repos: { 'acme/api': { prs: [failedPr(7)] }, 'acme/web': { prs: [gonePr()] } },
+  });
+  leave(m, { unsettled: [leftover()] });
+  const r = m.run();
+  assert.deepEqual(r.lines.slice(2, 4), ['all 2 repos: merged 1 (acme/web#1), updated 0, waiting 0, needs you 1', '1 PR needs you:']);
+});
+
 test('past the budget a repo not reached keeps its needs and is not "not read"', (t) => {
   const m = machine(t, {
     settings: { enabled: true, repos: ['acme/web', 'acme/api'] },

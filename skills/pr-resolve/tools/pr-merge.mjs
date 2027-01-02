@@ -298,7 +298,7 @@ function actOn(repo, run) {
   const written = new Set(early);
   const refused = new Map();
   const tried = new Set();
-  const counts = { merged: early.length, updated: 0 };
+  const did = { merged: [...early], updated: [] };
   let updating = true;
 
   while (run.hasTime()) {
@@ -328,7 +328,7 @@ function actOn(repo, run) {
     if (row.verdict === 'update' && !answer.refused) updating = false;
     if (answer.done) {
       written.add(row.number);
-      counts[answer.done] += 1;
+      did[answer.done].push(row.number);
       // Right after the write it records, and the state after it: a run killed from here on neither loses the line nor writes it twice.
       appendLog(run.home, run.state, [{ outcome: answer.done, repo, number: row.number, title: row.title, reason: row.reason }]);
     }
@@ -354,14 +354,14 @@ function actOn(repo, run) {
   // A merge not confirmed gets one more look before the run moves on.
   for (const number of settle(repo, run, { late: true })) {
     written.add(number);
-    counts.merged += 1;
+    did.merged.push(number);
   }
 
   const rows = judge(read, run.config).map((r) => {
     const no = refused.get(r.number);
     return { ...r, ...no, refused: no !== undefined, written: written.has(r.number) };
   });
-  return { ok: true, rows, counts, cut: read.cut };
+  return { ok: true, rows, did, cut: read.cut };
 }
 
 // A repo that cannot be read is logged once, when it starts. A row of `readFailures` is the mark that it did: a run by hand adds nothing to the count, so it
@@ -395,6 +395,12 @@ function finish(run, { good, why, repos, needs }) {
   state.readFailures = said.readFailures;
   writeState(home, state);
   return { exit: said.exit, lines: [...(needs === null ? [] : needsReport(state.needs, now)), ...lastLines] };
+}
+
+// What a run did in all its repos. The Routines page shows only a run's last line, which would otherwise be the last repo's and hide a merge in any other.
+function totalLine({ read, merged, updated, waiting, needs }, size) {
+  const names = merged.length > 0 ? ` (${merged.join(', ')})` : '';
+  return `${read === size ? 'all' : `${read} of`} ${size} repos: merged ${merged.length}${names}, updated ${updated}, waiting ${waiting}, needs you ${needs}`;
 }
 
 function merge(run, settings) {
@@ -438,6 +444,7 @@ function merge(run, settings) {
   const { exit, lines } = finish(run, { good: ['settings', ...Object.keys(read)], why, repos: config.repos, needs });
 
   if (config.repos.length === 0) out('no repos are picked in Settings');
+  const total = { read: 0, merged: [], updated: 0, waiting: 0, needs: 0 };
   for (const [repo, result] of results) {
     if (!result.ok) {
       out(`${repo}: ${result.reached ? `not read: ${oneLine(result.why)}` : 'not reached'}`);
@@ -445,8 +452,15 @@ function merge(run, settings) {
     }
     const waiting = needs.filter((n) => sameRepo(n.repo, repo));
     const others = result.rows.filter((r) => !r.written && !waiting.some((n) => n.number === r.number));
-    out(`${repo}: merged ${result.counts.merged}, updated ${result.counts.updated}, waiting ${others.length}, needs you ${waiting.length}${result.cut}`);
+    const { merged, updated } = result.did;
+    out(`${repo}: merged ${merged.length}, updated ${updated.length}, waiting ${others.length}, needs you ${waiting.length}${result.cut}`);
+    total.read += 1;
+    total.merged.push(...merged.map((number) => `${repo}#${number}`));
+    total.updated += updated.length;
+    total.waiting += others.length;
+    total.needs += waiting.length;
   }
+  if (results.size > 1) out(totalLine(total, results.size));
   for (const line of run.stops) out(line);
   for (const line of lines) out(line);
   return exit;
