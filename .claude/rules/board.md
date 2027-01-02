@@ -63,9 +63,12 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   mid-flight folds into one follow-up (`useTrackers`, `useJira` and `useJiraMentions` are the deliberate exceptions, #231).** No poller is a `setInterval`: use
   `useRefreshing`, `useCoalescedFetch`/`Poll` or `useNewestReadPoll`. Pass `sendGet` the signal. A coalesced poller that writes its data: `supersede` on
   install, `isCurrent()` in the read (`useGitlab` by hand).
+- **A poller whose FIRST read fails asks again by itself: pass its options through `withFirstReadRetry(unread, own)` (`hooks/useRefreshing.ts`, #1142).** A
+  hook's own `armed` comes from its data, so a failed first read arms nothing. A later failure keeps the last answer and waits for the next focus.
+  `test/board/first-read-retry.test.tsx` scans for a poller that skips it.
 - **A settings save goes through `useSettingSave`, never a POST the hook sends itself (#1024).** It covers the six writes `one-home.test.ts` lists; other
   settings writes (sync intervals, table widths, dashboards, Jira's) keep their own. Only a 4xx is a refusal (`writeFailure`); after any other failure a
-  whole-config card stays `locked` until a read succeeds. `useTicks().reset` is no settings save. `hooks/useSettingSave.ts`.
+  whole-config card stays `locked` until a read succeeds, and the dashboards list is read again. `useTicks().reset` is no settings save.
 - **Every client GET goes out through `sendGet(url, read, signal?)` (`client/src/lib/http.ts`), the only file that calls `fetch` (#915).** Never call `fetch`
   elsewhere. A caller's `signal` adds to the deadline; `sendJson` is the write twin. Abort a new one-off read that a newer one or a close retires (`useFetched`
   does); a shared read or a POST runs on. `test/guards/one-home.test.ts`.

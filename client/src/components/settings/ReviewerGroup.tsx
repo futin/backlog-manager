@@ -17,7 +17,7 @@ import { ReviewerFields } from '../ui/ReviewerFields';
  * `WatchdogGroup`'s shape — no pickers over a value that does not exist.
  */
 export function ReviewerGroup() {
-  const { status, config, fileError, loadError, save, saveError, locked } = useReviewSetting();
+  const { status, config, fileError, loadError, save, saveError, locked } = useReviewSetting(true, { retryFirstRead: true });
   return (
     <SettingsGroup title="Reviewer" pill="this machine">
       {fileError && (

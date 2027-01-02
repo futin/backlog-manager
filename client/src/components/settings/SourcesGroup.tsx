@@ -12,7 +12,7 @@ import type { JiraPage } from '../../lib/jira-page';
 import type { GithubPage } from '../../lib/source-page';
 import { githubDown, githubUnread, gitlabLines, gitlabTone, jiraDown, jiraUnread, serviceTone, serviceWord, TONE_WORD } from '../../lib/service-status';
 import { projectsPerSource, sourceSectionOf } from '../../lib/sources';
-import { postSweep, refusalText, refusalUntil, type SweepOutcome } from '../../lib/sweep';
+import { postSweep, refusalsLine, refusalUntil, type SweepOutcome, type SweepService } from '../../lib/sweep';
 import type { StateTone } from '../../lib/tones';
 import { platformLine, pollAge, reachLines } from '../../lib/tracker';
 import type { TrackerProjectRow } from '../../../../shared/types';
@@ -103,15 +103,15 @@ export function SourcesGroup({
 
   // Read again: all three sweeps, then every context re-reads. A sweep's 409 means nothing is armed to sweep — Jira unconfigured or `unsupported` (a
   // configured Jira always keeps a chain now, for its mentions, even with every board `off`, so "idle" is no longer a 409), GitLab unconfigured or idle, or no
-  // github repo — which is not an error on a card whose job is to say what the machine has; anything else is a sentence under the foot, which leaves by itself
-  // once every wait it names is over (`refusalUntil`). A ref guards the double click `reading` cannot.
+  // github repo — which is not an error on a card whose job is to say what the machine has; anything else is a sentence under the foot that names the service
+  // it is about (`refusalsLine`), and leaves by itself once every wait it names is over (`refusalUntil`). A ref guards the double click `reading` cannot.
   const readAgain = async (): Promise<void> => {
     if (inFlight.current) return;
     inFlight.current = true;
     setReading(true);
     clearReadNotice();
     const [github, jiraOutcome, gitlabOutcome] = await Promise.all([postSweep('github'), postSweep('jira'), postSweep('gitlab')]);
-    const outcomes: ['github' | 'jira' | 'gitlab', SweepOutcome][] = [
+    const outcomes: [SweepService, SweepOutcome][] = [
       ['github', github],
       ['jira', jiraOutcome],
       ['gitlab', gitlabOutcome]
@@ -120,8 +120,8 @@ export function SourcesGroup({
     trackers.reload();
     jira.reload();
     void gitlab.refresh();
-    const refused = outcomes.flatMap(([service, o]) => (o.ok || o.status === 409 ? [] : [{ o, text: refusalText(service, o, zone) }]));
-    if (refused.length > 0) showReadNotice(refused.map((r) => r.text).join(' · '), refusalUntil(refused.map((r) => r.o)));
+    const refused = outcomes.flatMap(([service, outcome]) => (outcome.ok || outcome.status === 409 ? [] : [{ service, outcome }]));
+    if (refused.length > 0) showReadNotice(refusalsLine(refused, zone), refusalUntil(refused.map((r) => r.outcome)));
     inFlight.current = false;
     setReading(false);
   };

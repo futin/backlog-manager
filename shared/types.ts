@@ -3575,7 +3575,10 @@ export interface HomeEntry {
   efforts?: string[];
 }
 
-/** `POST /api/dashboards/entries`'s body. `replaces` is the existing entry's name when the save renames it, which keeps its place in the prefer order. */
+/**
+ * `POST /api/dashboards/entries`'s body. An edit always sends `replaces`, the stored name of the entry it is about, renamed or not, and that entry keeps its
+ * place in the prefer order. An add never does, and is refused when the name is taken (#1142).
+ */
 export interface DashboardEntryWrite {
   entry: DashboardEntryInput;
   replaces?: string;
@@ -4864,10 +4867,16 @@ export interface ItemReleaseRequest extends ItemWriteRequest {
   authority?: 'board';
 }
 
-/** `POST /api/items/abort` (#225) — release a claim whose session was stopped, or died, without running its own closing `stop`. Only the item: which
- *  claim, whose session, and whether the board may release it are all the server's to work out. */
+/** `POST /api/items/abort` (#225) — release a claim whose session was stopped, or died, without running its own closing `stop`. Which claim the item has and
+ *  whether the board may release it are the server's to work out. */
 export interface ItemAbortRequest extends ItemWriteRequest {
   id: string;
+  /**
+   * The full id of the session the caller means to let go of (#1142). The claim can change hands between the read a confirm was drawn from and the click, so
+   * with it the server answers 409 when another session holds the claim by now, with nothing stopped and nothing released. Absent means no check, for a tab
+   * left open over an upgrade; the board never leaves it out.
+   */
+  ifSession?: string;
 }
 
 /** The abort's answer. `stopped` is `true` only when the dashboard answered the stop with a 200 — a `no live session` 404 can still release (with a

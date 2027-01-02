@@ -32,14 +32,16 @@ export interface ReviewSettingState {
  * into one follow-up (bug #508 — this hook is where that was learnt), and a refusal puts the server's value back, the limit field's draft included, since its
  * value moves (task-11 review, Minor 2: the field and the error row must not disagree). `locked` is the card's half: the card posts the whole config, so after
  * an unanswered save it takes no edit until a read has shown what the server holds (#1024). `enabled` false is no request at all. The LaunchSheet reaches this
- * through `useReviewPick`'s latch, so its GET starts at the sheet's first execute PR finish and is not repeated by later Finish flips (#534).
+ * through `useReviewPick`'s latch, so its GET starts at the sheet's first execute PR finish and is not repeated by later Finish flips (#534). `retryFirstRead`
+ * is the Settings card's alone: it asks a failed first GET again, which a sheet must not (`useWholeSetting`).
  */
-export function useReviewSetting(enabled = true): ReviewSettingState {
+export function useReviewSetting(enabled = true, { retryFirstRead = false }: { retryFirstRead?: boolean } = {}): ReviewSettingState {
   const { value, fetched, pending, failure, unsure, save } = useWholeSetting<ReviewSetting, ReviewConfig>({
     read: enabled ? fetchReviewSetting : null,
     write: updateReviewSetting,
     // No `fileError`: the save rewrote the file.
-    saved: (config) => config
+    saved: (config) => config,
+    retryFirstRead
   });
   const config: ReviewConfig | null = pending !== null ? pending.edit : value === null ? null : stripFileError(value);
   return {

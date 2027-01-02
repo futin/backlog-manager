@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { DashboardsRepository } from '../../server/src/agents/dashboards/dashboards.repository';
+import { ItemsAbortService } from '../../server/src/agents/items-abort.service';
 import { AppModule } from '../../server/src/app.module';
 import { ItemsService } from '../../server/src/items/items.service';
 import { GithubSource } from '../../server/src/items/sources/github.source';
@@ -669,6 +670,27 @@ describe('Stop', () => {
     const res = await verb('stop', id);
     expect({ status: res.status, body: res.body }).toEqual({ status: 200, body: { stopped: true, released: null } });
     expect([claimed(first).released, claimed(second).released]).toEqual([undefined, undefined]);
+  });
+
+  // #1142: the claim can change hands between the read that found this session's item and the abort's own, and the abort used to stop whoever it found.
+  it('leaves an item another session took over in between, and that session too', async () => {
+    await start(tracker, ['#41', '#40']).expect(201);
+    const own = claimBy('sess-1', 41);
+    await sync();
+    const { id } = await only();
+    const aborts = app.get(ItemsAbortService);
+    const abort = aborts.abort.bind(aborts);
+    let theirs = 0;
+    jest.spyOn(aborts, 'abort').mockImplementationOnce(async (...args) => {
+      releaseClaim(own);
+      theirs = claimBy('person', 41, { host: 'pro-mac' });
+      await sync();
+      return abort(...args);
+    });
+    const res = await verb('stop', id);
+    expect({ status: res.status, body: res.body }).toEqual({ status: 200, body: { stopped: true, released: null } });
+    expect(stops).toEqual([`${HOME}/api/sessions/sess-1/stop`]);
+    expect(claimed(theirs).released).toBeUndefined();
   });
 
   it('writes no file of a files project', async () => {

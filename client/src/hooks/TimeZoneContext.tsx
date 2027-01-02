@@ -4,7 +4,7 @@ import { fetchTimeZone, updateTimeZone } from '../lib/settings-api';
 import { browserTimeZone, readableZone } from '../lib/time-zone';
 import type { TimeZoneSetting } from '../../../shared/types';
 import { useMountedRef } from './useMountedRef';
-import { useRefreshingPoll } from './useRefreshing';
+import { useRefreshingPoll, withFirstReadRetry } from './useRefreshing';
 import { useSettingSave, wholeEdit, type SaveError } from './useSettingSave';
 
 /**
@@ -14,9 +14,9 @@ import { useSettingSave, wholeEdit, type SaveError } from './useSettingSave';
  * (`browser`) — so with nothing on disk every surface draws exactly what it drew before the setting existed. A stored id this browser's engine rejects
  * reads as `browser` too (`readableZone`), because a formatter built on it would throw mid-render.
  *
- * Fetched on mount and on window focus, through `useRefreshingPoll` with no `armed` — the `useWatchdog` posture for a setting: it changes only when a person
- * changes it, so a poll would redraw identical output forever, and focus is how a tab learns another device changed it. A failed read keeps the last good
- * `stored` (and so `null`, the browser's zone, on a first read that fails): a hiccup must not move every clock on the page.
+ * Fetched on mount and on window focus, through `useRefreshingPoll` — the `useWatchdog` posture for a setting: it changes only when a person changes it, so a
+ * poll would redraw identical output forever, and focus is how a tab learns another device changed it. A failed read keeps the last good `stored`: a hiccup
+ * must not move every clock on the page. A first read that fails leaves `null`, the browser's zone, and is asked again until one lands (`withFirstReadRetry`).
  *
  * `stored` is the picked zone from the moment it is picked: `useSettingSave` holds the edit until an answer settles it, and owns every rule of the save.
  *
@@ -38,6 +38,8 @@ export const TimeZoneContext = createContext<TimeZoneState>(BARE);
 export function TimeZoneProvider({ children }: { children: ReactNode }) {
   // Boxed: `null` inside is "no zone stored", which the server said; no box is "no answer yet", where the card shows the browser's zone on nobody's word.
   const [held, setHeld] = useState<{ zone: string | null } | null>(null);
+  // The last read failed; read beside `held` being null, since only a FIRST read is asked again by the clock.
+  const [failed, setFailed] = useState(false);
   const mountedRef = useMountedRef();
 
   const load = async (signal: AbortSignal, isCurrent: () => boolean): Promise<void> => {
@@ -45,12 +47,14 @@ export function TimeZoneProvider({ children }: { children: ReactNode }) {
       const fresh = await fetchTimeZone(signal);
       if (!mountedRef.current || !isCurrent()) return;
       setHeld({ zone: fresh.timeZone });
+      setFailed(false);
       readLanded();
     } catch {
       // The last good zone stays — see the header.
+      if (mountedRef.current && isCurrent()) setFailed(true);
     }
   };
-  const { trigger, supersede } = useRefreshingPoll(load);
+  const { trigger, supersede } = useRefreshingPoll(load, withFirstReadRetry(held === null && failed));
 
   const {
     pending,

@@ -534,8 +534,31 @@ describe('the foot: Last read and Read again', () => {
     await renderWithStub({ jira: 500 });
     await userEvent.click(screen.getByRole('button', { name: 'Read again' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('nothing is being polled');
+    expect((await screen.findByRole('alert')).textContent).toBe('Jira: nothing is being polled');
     expect(jiraReload).toHaveBeenCalledTimes(1);
+  });
+
+  // #1142: three bare sentences said the same thing three times, or did not say whose failure it was.
+  it('says an outage once, under all three names', async () => {
+    await renderWithStub();
+    const answered = global.fetch;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/sweep') ? Promise.reject(new TypeError('Failed to fetch')) : answered(input, init)
+    ) as unknown as typeof fetch;
+    await userEvent.click(screen.getByRole('button', { name: 'Read again' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('GitHub, Jira, GitLab: API unreachable');
+  });
+
+  it('names the one service whose sweep failed with no sentence', async () => {
+    await renderWithStub();
+    const answered = global.fetch;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/gitlab/sweep')
+        ? Promise.resolve({ ok: false, status: 500, json: () => Promise.reject(new Error('not json')) } as unknown as Response)
+        : answered(input, init)
+    ) as unknown as typeof fetch;
+    await userEvent.click(screen.getByRole('button', { name: 'Read again' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('GitLab: sweep failed (500)');
   });
 
   /*
@@ -574,7 +597,7 @@ describe('the foot: Last read and Read again', () => {
       await renderWithStub({ jira: 429, gitlab: 502, retryAt: inTenMinutes() });
       jest.useFakeTimers();
       await pressReadAgain();
-      expect(screen.getByRole('alert')).toHaveTextContent('nothing is being polled');
+      expect(screen.getByRole('alert')).toHaveTextContent(/^Jira asked to wait until [\d:]+ · GitLab: nothing is being polled$/);
       await pass(30);
       expect(screen.getByRole('alert')).toHaveTextContent('Jira asked to wait until');
       stubRead();
@@ -591,7 +614,7 @@ describe('the foot: Last read and Read again', () => {
     ) as unknown as typeof fetch;
     await userEvent.click(screen.getByRole('button', { name: 'Read again' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('API unreachable');
+    expect((await screen.findByRole('alert')).textContent).toBe('Jira: API unreachable');
     expect(jiraReload).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Read again' })).toBeEnabled());
   });

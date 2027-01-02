@@ -9,7 +9,7 @@ import type { AgentsStatus } from '../../../shared/types';
  * How long after a FAILED read settles the next is asked (#864). Nothing on the page announces that the API is back — a laptop that woke before its network
  * did gets one focus event, and that read is the one that failed — so without a timer the hook would wait for the next blur and focus. 15 s, the same number
  * as `BOARD_TRACKER_POLL_MS` (useBoard.ts), the app's other "something may move without an event here" poll. Only a failure arms it: a healthy status has
- * no timer.
+ * no timer. ANY failed read, so more than `withFirstReadRetry` (`useRefreshing.ts`), the rule of the hooks that retry a first read alone.
  */
 const AGENTS_RETRY_MS = 15_000;
 

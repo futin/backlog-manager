@@ -234,6 +234,19 @@ describe('the popover head', () => {
     expect(syncNow()).toHaveAttribute('title', 'GitHub is not being polled');
   });
 
+  // #1142: the poller disarms when every repo is off, so the 409 stands on the intervals too, and turning one on is what ends it.
+  it('a 409 taken while every repo was off goes once one of them syncs again', async () => {
+    const { update } = renderChip(payload([row({ interval: 'off' }), beta({ interval: 'off' })]));
+    await user.click(chip());
+    const syncNow = () => screen.getByRole('button', { name: 'Sync now' });
+    await user.click(syncNow());
+    await act(async () => answer({ ok: false, status: 409, body: { error: 'GitHub is not being polled' } }));
+    expect(syncNow()).toBeDisabled();
+    update(payload([row({ interval: '1m' }), beta({ interval: 'off' })]));
+    expect(syncNow()).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Sync futin/alpha' })).toBeEnabled();
+  });
+
   it('the setup link navigates to GitHub › Settings and closes the popover', async () => {
     renderChip(payload());
     await user.click(chip());

@@ -2,7 +2,7 @@ import { Body, Controller, Post, UseGuards } from '@nestjs/common';
 
 import { ItemsAbortService } from './items-abort.service';
 import { SameOriginPostGuard } from '../origin.guard';
-import { required } from '../items/write-gate.util';
+import { optional, required } from '../items/write-gate.util';
 import type { ItemAbortRequest, ItemAbortResult, Unchecked } from '../../../shared/types';
 
 /**
@@ -10,8 +10,9 @@ import type { ItemAbortRequest, ItemAbortResult, Unchecked } from '../../../shar
  * dashboard, and `ItemsModule` never does (see `ItemsAbortService` for the why and for the two cases). Guarded exactly like the other eight, and listed
  * with them in `test/agents/agents-origin-guard.test.ts`.
  *
- * The body is `ItemAbortRequest`'s two fields, read through `Unchecked` so a rename there breaks this read at compile time (#824), and rebuilt by name — never
- * spread — so nothing a caller sends can reach the release's `authority`.
+ * The body is `ItemAbortRequest`'s three fields, read through `Unchecked` so a rename there breaks this read at compile time (#824), and rebuilt by name — never
+ * spread — so nothing a caller sends can reach the release's `authority`. A blank `ifSession` is a 400 and not "absent": dropped, it would skip the very check
+ * its caller asked for.
  */
 @Controller('api/items')
 @UseGuards(SameOriginPostGuard)
@@ -23,6 +24,7 @@ export class ItemsAbortController {
     const raw: Unchecked<ItemAbortRequest> = body ?? {};
     const project = required(raw.project, 'project');
     const id = required(raw.id, 'id');
-    return this.abortService.abort(project, id);
+    const ifSession = optional(raw.ifSession, 'ifSession');
+    return this.abortService.abort(project, id, ifSession);
   }
 }

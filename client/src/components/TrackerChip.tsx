@@ -10,7 +10,7 @@ import { useNow } from '../hooks/useNow';
 import { useSweep } from '../hooks/useSweep';
 import { useTimeZone } from '../hooks/TimeZoneContext';
 import { fastestInterval, githubDown, newestAge, serviceTone, serviceWord } from '../lib/service-status';
-import { accessReason, hasTracker, pollAge, resetClock } from '../lib/tracker';
+import { accessReason, hasSyncingTracker, hasTracker, pollAge, resetClock } from '../lib/tracker';
 import type { Section } from '../lib/sections';
 import type { TrackerPlatform, TrackerProjectRow } from '../../../shared/types';
 
@@ -46,8 +46,11 @@ export function TrackerChip({ section, onOpenSettings }: { section: Section; onO
     'github',
     reload,
     zone,
-    // What a 409 stands on: a token and a registered GitHub project. Not the payload, which is a new object every poll.
-    data === null ? 'none' : `${data.platforms.some((p) => p.kind === 'github' && p.hasToken)}:${hasTracker(data.projects)}`
+    // What a 409 stands on: a token, a registered GitHub project, and one whose sync is on — the poller disarms when every repo is `off` (#1142). Not the
+    // payload, which is a new object every poll.
+    data === null
+      ? 'none'
+      : `${data.platforms.some((p) => p.kind === 'github' && p.hasToken)}:${hasTracker(data.projects)}:${hasSyncingTracker(data.projects)}`
   );
 
   // The pill outlives every section; the popover has no reason to.

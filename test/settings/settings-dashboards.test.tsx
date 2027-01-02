@@ -134,21 +134,22 @@ const HEALTHY: AgentsStatus = {
 };
 
 /**
- * `get` answers the read (`'reject'` for a failed one); `post` answers a write by route name and parsed body, defaulting to the same view; `machines`
+ * `get` answers the read (`'reject'` for a failed one, a function for an answer that changes between reads); `post` answers a write by route name and parsed
+ * body, defaulting to the same view, and a `post` of `'reject'` is a connection that drops; `machines`
  * answers the health/usage read (`'pending'` for one that never answers, a function for an answer that changes between reads), and a `post` of `'pending'`
  * leaves the write in flight; `agents` answers Home's dispatch report; `accounts` answers the Home sheet's
  * account list, by default the answer of a dashboard that has none, which keeps the sheet's text field.
  */
 function stubFetch(
   opts: {
-    get?: DashboardsView | 'reject';
-    post?: (route: string, body: Record<string, unknown>) => Answer | Promise<Answer> | 'pending' | undefined;
+    get?: DashboardsView | 'reject' | (() => DashboardsView | 'reject' | 'pending' | Promise<DashboardsView>);
+    post?: (route: string, body: Record<string, unknown>) => Answer | Promise<Answer> | 'pending' | 'reject' | undefined;
     agents?: AgentsStatus;
     machines?: MachinesStatus | 'pending' | (() => MachinesStatus | 'pending');
     accounts?: HomeAccounts | 'pending' | 'reject';
   } = {}
 ): jest.Mock {
-  const get = opts.get ?? viewOf();
+  const first = opts.get ?? viewOf();
   const fn = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     // The Home detail's dispatch line (`useAgents`), answered healthy unless a case says otherwise.
@@ -165,12 +166,17 @@ function stubFetch(
     const route = url.replace(/^.*\/api\/dashboards\/?/, '');
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
-      const answer = opts.post?.(route, body) ?? { status: 200, body: get === 'reject' ? viewOf() : get };
+      const answer = opts.post?.(route, body) ?? { status: 200, body: typeof first === 'object' ? first : viewOf() };
+      if (answer === 'reject') return Promise.reject(new TypeError('Failed to fetch'));
       if (answer === 'pending') return new Promise<Response>(() => {});
       return Promise.resolve(answer).then(({ status, body: said }) => respond(status, said));
     }
-    if (get === 'reject') return Promise.reject(new Error('dashboards unreachable'));
-    return respond(200, { ...get, dashboards: get.dashboards.map((d) => ({ ...d, token: SECRET })), home: { ...get.home, token: SECRET } });
+    const got = typeof first === 'function' ? first() : first;
+    if (got === 'reject') return Promise.reject(new Error('dashboards unreachable'));
+    if (got === 'pending') return new Promise<Response>(() => {});
+    return Promise.resolve(got).then((v) =>
+      respond(200, { ...v, dashboards: v.dashboards.map((d) => ({ ...d, token: SECRET })), home: { ...v.home, token: SECRET } })
+    );
   });
   global.fetch = fn as unknown as typeof fetch;
   return fn;
@@ -183,6 +189,10 @@ const posts = (fn: jest.Mock) =>
       route: String(url).replace(/^.*\/api\/dashboards\//, ''),
       body: JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>
     }));
+
+/** How many times `GET /api/dashboards` itself went out. */
+const viewReads = (fn: jest.Mock) =>
+  fn.mock.calls.filter(([url, init]) => String(url).endsWith('/api/dashboards') && (init as RequestInit | undefined)?.method !== 'POST').length;
 
 const machineReads = (fn: jest.Mock) => fn.mock.calls.filter(([url]) => String(url).endsWith('/api/dashboards/machines')).length;
 
@@ -1069,7 +1079,7 @@ describe('DashboardsPage', () => {
       expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     });
 
-    it('holds a new name that repeats an existing one at the form, because the server would update that row instead', async () => {
+    it('holds a new name that repeats an existing one at the form, in the words the server refuses it with', async () => {
       const fn = stubFetch();
       await renderPage();
       await openAdd();
@@ -1366,6 +1376,179 @@ describe('DashboardsPage', () => {
       expect(await within(detail()).findByRole('alert')).toHaveTextContent('no dashboard named "Pro"');
       expect(names()).toEqual(['Home', 'Pro', 'Max']);
       expect(rowOf('Pro')).toHaveAttribute('aria-pressed', 'true');
+    });
+  });
+
+  /*
+    #1142: a write whose answer is not a 4xx may have landed. The page used to print it as a plain failure over the view it already had, so a remote that was
+    gone stayed on screen until a reload. `writeFailure` says which failures those are, and the view is read again before the sentence is drawn.
+  */
+  describe('a write nobody answered cleanly', () => {
+    const UNANSWERED = 'the server did not answer — the change may or may not be saved';
+    const BARE_500 = 'request failed (500) — the change may or may not be saved';
+    const GONE = viewOf({ dashboards: [MAX], order: ['home', 'Max'] });
+    const PRO2 = viewOf({ dashboards: [{ ...PRO, name: 'Pro2' }, MAX], order: ['home', 'Pro2', 'Max'] });
+
+    /** The view the API holds: `before` until a write has reached it, `after` from then on. */
+    function stubLanded(after: DashboardsView, answer: Answer | 'reject') {
+      let held = viewOf();
+      return stubFetch({
+        get: () => held,
+        post: () => {
+          held = after;
+          return answer;
+        }
+      });
+    }
+
+    function removePro() {
+      fireEvent.click(rowOf('Pro'));
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Pro' }));
+      fireEvent.click(screen.getByTestId('dashboard-delete-Pro-accept'));
+    }
+
+    async function renamePro() {
+      fireEvent.click(rowOf('Pro'));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Pro' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Pro2' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    }
+
+    it('reads the view again after a bare 500, so a remove that landed is gone, and says nobody knows', async () => {
+      const fn = stubLanded(GONE, { status: 500, body: null });
+      await renderSettled();
+      const machinesBefore = machineReads(fn);
+      removePro();
+      expect(await screen.findByRole('alert')).toHaveTextContent(BARE_500);
+      expect(names()).toEqual(['Home', 'Max']);
+      expect(viewReads(fn)).toBe(2);
+      expect(machineReads(fn)).toBe(machinesBefore + 1);
+      expect(posts(fn)).toHaveLength(1);
+    });
+
+    it('reads it again once after a dropped connection', async () => {
+      const fn = stubLanded(viewOf(), 'reject');
+      await renderPage();
+      removePro();
+      expect(await screen.findByRole('alert')).toHaveTextContent(UNANSWERED);
+      expect(names()).toEqual(['Home', 'Pro', 'Max']);
+      expect(viewReads(fn)).toBe(2);
+    });
+
+    it('keeps a worded 503’s own sentence, and reads again all the same', async () => {
+      const fn = stubLanded(viewOf(), { status: 503, body: { error: 'database unavailable' } });
+      await renderPage();
+      removePro();
+      expect((await screen.findByRole('alert')).textContent).toBe('database unavailable');
+      expect(viewReads(fn)).toBe(2);
+    });
+
+    it('reads nothing again after a 400: the server said no', async () => {
+      const fn = stubLanded(viewOf(), { status: 400, body: { error: 'name must be a string' } });
+      await renderPage();
+      removePro();
+      expect((await screen.findByRole('alert')).textContent).toBe('name must be a string');
+      expect(viewReads(fn)).toBe(1);
+    });
+
+    it('stays busy, with nothing said, until the second read has settled', async () => {
+      let land: (v: DashboardsView) => void = () => {};
+      let reads = 0;
+      stubFetch({ get: () => (++reads === 1 ? viewOf() : new Promise((resolve) => (land = resolve))), post: () => ({ status: 500, body: null }) });
+      await renderPage();
+      fireEvent.click(rowOf('Pro'));
+      fireEvent.click(screen.getByRole('switch', { name: 'Use Pro' }));
+      await waitFor(() => expect(reads).toBe(2));
+      expect(screen.getByRole('switch', { name: 'Use Pro' })).toBeDisabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+      await act(async () => land(viewOf({ dashboards: [{ ...PRO, enabled: false }, MAX] })));
+      expect(screen.getByRole('alert')).toHaveTextContent(BARE_500);
+      expect(screen.getByRole('switch', { name: 'Use Pro' })).toBeEnabled();
+      expect(screen.getByRole('switch', { name: 'Use Pro' })).toHaveAttribute('aria-checked', 'false');
+    });
+
+    it('closes the sheet of a rename that landed, and keeps the sentence on screen until a machine is picked', async () => {
+      stubLanded(PRO2, { status: 500, body: null });
+      await renderPage();
+      await renamePro();
+      expect(await within(detail()).findByRole('alert')).toHaveTextContent(BARE_500);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(names()).toEqual(['Home', 'Pro2', 'Max']);
+      fireEvent.click(rowOf('Max'));
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('keeps the sheet of a rename that did not land, with what was typed', async () => {
+      stubLanded(viewOf(), { status: 500, body: null });
+      await renderPage();
+      await renamePro();
+      const sheet = screen.getByRole('dialog', { name: 'Edit dashboard Pro' });
+      expect(await within(sheet).findByRole('alert')).toHaveTextContent(BARE_500);
+      expect(within(sheet).getByRole('textbox', { name: 'Name' })).toHaveValue('Pro2');
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+    });
+
+    it('leaves the sheet of an add that landed open, held by the name that now exists', async () => {
+      const LINUX = { ...MAX, name: 'Linux' };
+      const fn = stubLanded(viewOf({ dashboards: [PRO, MAX, LINUX], order: ['home', 'Pro', 'Max', 'Linux'] }), 'reject');
+      await renderPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Add dashboard' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Linux' } });
+      fireEvent.change(screen.getByRole('textbox', { name: 'Dashboard URL' }), { target: { value: 'http://linux:4310' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(UNANSWERED);
+      expect(screen.getByText('a dashboard named "Linux" already exists')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(names()).toEqual(['Home', 'Pro', 'Max', 'Linux']);
+      expect(posts(fn)).toHaveLength(1);
+    });
+
+    describe('on the clock', () => {
+      beforeEach(() => jest.useFakeTimers());
+      afterEach(() => jest.useRealTimers());
+      const pass = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+
+      it('asks again 15 s after a second read that failed, until one lands', async () => {
+        let reads = 0;
+        const fn = stubFetch({ get: () => (++reads === 1 ? viewOf() : reads < 4 ? 'reject' : GONE), post: () => 'reject' });
+        render(<DashboardsPage />);
+        await pass(0);
+        removePro();
+        await pass(0);
+        expect(screen.getByRole('alert')).toHaveTextContent(UNANSWERED);
+        expect(names()).toEqual(['Home', 'Pro', 'Max']);
+        expect(viewReads(fn)).toBe(2);
+        await pass(14_999);
+        expect(viewReads(fn)).toBe(2);
+        await pass(1);
+        expect(viewReads(fn)).toBe(3);
+        await pass(15_000);
+        expect(names()).toEqual(['Home', 'Max']);
+        await pass(150_000);
+        expect(viewReads(fn)).toBe(4);
+      });
+
+      it('draws the list 15 s after a first read that failed, with no focus event', async () => {
+        let reads = 0;
+        stubFetch({ get: () => (++reads === 1 ? 'reject' : viewOf()) });
+        render(<DashboardsPage />);
+        await pass(0);
+        expect(screen.getByText('Unavailable')).toBeInTheDocument();
+        await pass(15_000);
+        expect(names()).toEqual(['Home', 'Pro', 'Max']);
+      });
+
+      it('asks nothing for a page that is gone', async () => {
+        let drop: (a: Answer) => void = () => {};
+        const fn = stubFetch({ post: () => new Promise<Answer>((resolve) => (drop = resolve)) });
+        const { unmount } = render(<DashboardsPage />);
+        await pass(0);
+        removePro();
+        unmount();
+        drop({ status: 500, body: null });
+        await pass(60_000);
+        expect(viewReads(fn)).toBe(1);
+      });
     });
   });
 

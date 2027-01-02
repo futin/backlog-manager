@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { writeFailure } from '../lib/agents';
 import { fetchTicks, resetTicks, updateTickConfig } from '../lib/ticks';
 import { useMountedRef } from './useMountedRef';
-import { useRefreshingPoll } from './useRefreshing';
+import { useRefreshingPoll, withFirstReadRetry } from './useRefreshing';
 import { patchEdit, useSettingSave, type SaveError } from './useSettingSave';
 import type { TickConfigPatch, TicksPayload } from '../../../shared/types';
 
@@ -19,8 +19,8 @@ export const TICKS_POLL_MS = 15_000;
  * `useWatchdog`: a mount + focus read through `useRefreshingPoll` (so never two of its own in flight, #277), a poll only while `live`, and writes that replace
  * `data` from the POST's own answer rather than a follow-up GET (every write route answers the whole `TicksPayload` for exactly that reason).
  *
- * `live: false` is the Settings card's setting: nothing on it ticks, so a poll would redraw identical output forever. It reads once on mount (and on focus,
- * which is how the card learns the setting changed on another device) and nothing else.
+ * `live: false` is the Settings card's setting: nothing on it ticks, so a poll would redraw identical output forever. It reads on mount and on focus, which is
+ * how the card learns the setting changed on another device, and on a clock only while nothing has been read yet (`withFirstReadRetry`, #1142).
  *
  * `save` is `useSettingSave`'s, which owns the rules of the write; `data` carries the picks it has not settled yet, so a second press on a stepper starts from
  * the number on screen (#1024).
@@ -62,7 +62,10 @@ export function useTicks(opts: { live?: boolean } = {}): {
     }
   };
 
-  const { trigger: reload, supersede } = useRefreshingPoll(load, { armed: live, intervalMs: TICKS_POLL_MS });
+  const { trigger: reload, supersede } = useRefreshingPoll(
+    load,
+    withFirstReadRetry(held === null && error !== null, { armed: live, intervalMs: TICKS_POLL_MS })
+  );
 
   const install = useCallback((fresh: TicksPayload): void => {
     setHeld(fresh);

@@ -269,7 +269,8 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
         try {
           const result = await call();
           outcome = { text: outcomeLine(result), kind: result.outcome === 'update-requested' ? 'updating' : 'ok' };
-          if (result.outcome === 'update-requested') markUpdating(key, sha);
+          // Only while the page is there: the unmount has already cleared every timer, so one set now would read the list for nobody (#1142).
+          if (result.outcome === 'update-requested' && mountedRef.current) markUpdating(key, sha);
           merged = result.outcome === 'merged' || result.outcome === 'already-merged';
           // `already-merged`: someone merged it elsewhere, with a method nobody here chose, so the record names none (spec §4.3).
           method = result.outcome === 'merged' && pending !== null ? pending.method : null;

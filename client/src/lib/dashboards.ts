@@ -155,7 +155,8 @@ export async function fetchOffers(project: string, signal?: AbortSignal): Promis
 
 /**
  * The five writes share one posture: a JSON POST (the server's `SameOriginPostGuard` wants the content-type), answering the fresh whole view so the card draws
- * the server's value.
+ * the server's value. A rejection is not always a refusal: the page hands it to `writeFailure` (`lib/agents.ts`) and reads the view again when nobody can say
+ * whether the write landed (#1142).
  */
 async function post(path: string, body: unknown): Promise<DashboardsView> {
   const data = await sendJson(`/api/dashboards/${path}`, body, unwrap<DashboardsView>);
@@ -163,7 +164,7 @@ async function post(path: string, body: unknown): Promise<DashboardsView> {
   return data;
 }
 
-/** Upsert one remote. `replaces` is the existing entry's name when this is a rename — the server keeps its position in the prefer order. */
+/** Add a remote, or edit the one named `replaces` (its stored name, sent on every edit), which keeps its position. An add under a taken name is a 400. */
 export function saveEntry(entry: DashboardEntryInput, replaces?: string): Promise<DashboardsView> {
   return post(
     'entries',

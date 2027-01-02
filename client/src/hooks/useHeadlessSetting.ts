@@ -17,8 +17,9 @@ export interface HeadlessSettingState {
 }
 
 /**
- * The plugin allowlist on the API host (`~/.backlog-manager/settings/headless.json`, #625): one GET on mount, and the Settings card's save, both through
- * `useWholeSetting` — `useReviewSetting`'s twin, with the same rules for a save (`useSettingSave`).
+ * The plugin allowlist on the API host (`~/.backlog-manager/settings/headless.json`, #625): one GET on mount, asked again until one lands
+ * (`retryFirstRead`), and the Settings card's save, both through `useWholeSetting` — `useReviewSetting`'s twin, with the same rules for a save
+ * (`useSettingSave`).
  *
  * The card differs in one point: it has a switch, a remove per chip and one add field, not several fields a person edits in quick succession, so `locked` also
  * covers the save in flight. A successful save clears an `unreadable` source, since the server only writes over a file it could read.
@@ -27,7 +28,8 @@ export function useHeadlessSetting(): HeadlessSettingState {
   const { value, fetched, pending, failure, unsure, save } = useWholeSetting<HeadlessSetting, HeadlessConfig>({
     read: fetchHeadlessSetting,
     write: updateHeadlessSetting,
-    saved: (config) => ({ config, source: 'file', error: null })
+    saved: (config) => ({ config, source: 'file', error: null }),
+    retryFirstRead: true
   });
 
   const setting: HeadlessSetting | null = pending === null ? value : { source: 'file', error: null, ...value, config: pending.edit };

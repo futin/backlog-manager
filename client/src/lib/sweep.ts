@@ -51,3 +51,18 @@ export function refusalText(service: SweepService, outcome: Extract<SweepOutcome
   }
   return outcome.message;
 }
+
+/**
+ * The refusals of several services as one line (#1142). `refusalText` is a chip's, which is one service and need not say which; here each sentence is led by
+ * its service, and equal sentences are said once under all their names, in the order they came: `GitHub, Jira, GitLab: API unreachable`. A sentence that
+ * already starts with its service's name, like the 429's with a clock, gets no second one.
+ */
+export function refusalsLine(refused: readonly { service: SweepService; outcome: Extract<SweepOutcome, { ok: false }> }[], zone: string): string {
+  const named = new Map<string, string[]>();
+  for (const { service, outcome } of refused) {
+    const text = refusalText(service, outcome, zone);
+    const names = named.get(text) ?? [];
+    named.set(text, text.startsWith(`${SERVICE_NAME[service]} `) ? names : [...names, SERVICE_NAME[service]]);
+  }
+  return [...named].map(([text, names]) => (names.length === 0 ? text : `${names.join(', ')}: ${text}`)).join(' · ');
+}

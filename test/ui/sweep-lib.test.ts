@@ -1,4 +1,4 @@
-import { postSweep, refusalUntil } from '../../client/src/lib/sweep';
+import { postSweep, refusalsLine, refusalUntil, type SweepService } from '../../client/src/lib/sweep';
 
 // #778: the four sweep routes answer their 409 and 429 as `SweepRefusal` — `{ error }`, like every other refusal — so `postSweep` reads the sentence through
 // `errorOf` alone. These pin the reader: a body still carrying the old `{ message }` would fall to the status fallback.
@@ -35,6 +35,37 @@ describe('postSweep', () => {
   it.each(['github', 'jira', 'gitlab'] as const)('folds a rejected %s fetch into the status-0 `API unreachable` outcome', async (service) => {
     global.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
     await expect(postSweep(service)).resolves.toEqual({ ok: false, status: 0, message: 'API unreachable', retryAt: null });
+  });
+});
+
+// #1142: a card that asks several services says which of them each sentence is about.
+describe('refusalsLine', () => {
+  const ZONE = 'America/New_York';
+  const of = (service: SweepService, status: number, message: string, retryAt: string | null = null) => ({
+    service,
+    outcome: { ok: false as const, status, message, retryAt }
+  });
+
+  it('leads a sentence with its service', () => {
+    expect(refusalsLine([of('gitlab', 500, 'sweep failed (500)')], ZONE)).toBe('GitLab: sweep failed (500)');
+  });
+
+  it('says equal sentences once, under every name', () => {
+    const down = (s: SweepService) => of(s, 0, 'API unreachable');
+    expect(refusalsLine([down('github'), down('jira'), down('gitlab')], ZONE)).toBe('GitHub, Jira, GitLab: API unreachable');
+    expect(refusalsLine([down('github'), of('jira', 500, 'sweep failed (500)'), down('gitlab')], ZONE)).toBe(
+      'GitHub, GitLab: API unreachable · Jira: sweep failed (500)'
+    );
+  });
+
+  it('gives no second name to a 429 whose sentence has it, and does name one with no clock', () => {
+    const wait = of('jira', 429, 'rate limited', '2026-09-18T12:05:00Z');
+    expect(refusalsLine([wait, of('gitlab', 502, 'bad gateway')], ZONE)).toBe('Jira asked to wait until 08:05 · GitLab: bad gateway');
+    expect(refusalsLine([of('jira', 429, 'rate limited')], ZONE)).toBe('Jira: rate limited');
+  });
+
+  it('is empty for no refusal', () => {
+    expect(refusalsLine([], ZONE)).toBe('');
   });
 });
 

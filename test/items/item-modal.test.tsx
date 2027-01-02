@@ -801,7 +801,7 @@ describe('ItemModal claim control', () => {
 
     await userEvent.click(screen.getByTestId('claim-release-confirm-accept'));
     await waitFor(() => expect(screen.getByTestId('claim-released')).toBeInTheDocument());
-    expect(posts).toEqual([{ url: '/api/items/abort', body: { project: '/abs/alpha', id: '#31' } }]);
+    expect(posts).toEqual([{ url: '/api/items/abort', body: { project: '/abs/alpha', id: '#31', ifSession: 'b1c2d3e4-5555-6666-7777-888899990000' } }]);
     expect(onReleased).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('claim-release')).toBeNull();
   });
@@ -848,6 +848,27 @@ describe('ItemModal claim control', () => {
     expect(screen.getByTestId('claim-release').textContent).toBe('Release claim');
     await userEvent.click(screen.getByTestId('claim-release'));
     expect(screen.getByTestId('claim-release-confirm').textContent).toMatch(/waiting on a reply also looks stopped/);
+  });
+
+  // #1142: the board's next read can hand the modal another holder while the question is on screen. The answer is about the session the question named.
+  it('keeps naming, and sends, the session it asked about when the claim moves under the open confirm', async () => {
+    abortAnswer = { status: 409, body: { error: '#31 is now held by session c9d8e7f6, not b1c2d3e4 — look again before releasing it' } };
+    const draw = (item: BacklogItem) => <ItemModal item={item} hues={HUES} onClose={() => {}} onReleased={() => {}} />;
+    const { rerender } = render(draw(held({ heartbeat: new Date(Date.now() - 3 * 60 * 60_000).toISOString() })));
+    await screen.findByText('body');
+    await userEvent.click(screen.getByTestId('claim-release'));
+    const asked = screen.getByTestId('claim-release-confirm').textContent;
+    expect(asked).toMatch(/Release session b1c2d3e4's stale claim on #31/);
+
+    rerender(draw(held({ session: 'c9d8e7f6-5555-6666-7777-888899990000', dispatched: true })));
+    expect(screen.getByTestId('claim-release-confirm').textContent).toBe(asked);
+
+    await userEvent.click(screen.getByTestId('claim-release-confirm-accept'));
+    await waitFor(() => expect(screen.getByTestId('claim-release-error')).toHaveTextContent('is now held by session c9d8e7f6'));
+    expect(posts.map((p) => p.body)).toEqual([{ project: '/abs/alpha', id: '#31', ifSession: 'b1c2d3e4-5555-6666-7777-888899990000' }]);
+    // The next question is about the session that holds it now.
+    await userEvent.click(screen.getByTestId('claim-release'));
+    expect(screen.getByTestId('claim-release-confirm').textContent).toMatch(/Stop session c9d8e7f6/);
   });
 
   it('puts the chip back and posts nothing when the confirm is dismissed', async () => {
@@ -943,7 +964,7 @@ describe('ItemModal claim control', () => {
     );
     await userEvent.click(screen.getByTestId('claim-release-confirm-accept'));
     await waitFor(() => expect(screen.getByTestId('claim-released')).toBeInTheDocument());
-    expect(posts).toEqual([{ url: '/api/items/abort', body: { project: '/abs/alpha', id: '#31' } }]);
+    expect(posts).toEqual([{ url: '/api/items/abort', body: { project: '/abs/alpha', id: '#31', ifSession: 'b1c2d3e4-5555-6666-7777-888899990000' } }]);
     expect(onReleased).toHaveBeenCalledTimes(1);
   });
 
