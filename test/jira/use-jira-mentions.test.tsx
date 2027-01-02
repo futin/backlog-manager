@@ -514,6 +514,28 @@ describe('useJiraMentions', () => {
       expect(sent().slice(2)).toEqual([['dismiss', ['10']], ['restore', null], ['dismiss', ['10']]]);
     });
 
+    // Another tab's restore reaches this one only through a read, so what landed BEFORE the press says nothing about the ids the press names: the page
+    // showed them open. Only a dismiss that lands while this one waits makes it redundant.
+    it('a dismiss pressed after its ids landed sends them again, though the queue is still busy', async () => {
+      render(tree());
+      await flush();
+      const out = held();
+      await act(async () => {
+        void last.dismiss('PAY-1', ['10']);
+        void last.discardDraft('PAY-1');
+      });
+      await settle(out[0], payload());
+      let again!: Promise<unknown>;
+      await act(async () => {
+        again = last.dismiss('PAY-1', ['10']);
+      });
+      await settle(out[1], payload());
+      expect(posts()).toHaveLength(3);
+      expect(sent()[2]).toEqual(['dismiss', ['10']]);
+      await settle(out[2], payload());
+      expect(await again).toEqual({ ok: true });
+    });
+
     it('two tickets never wait for each other', async () => {
       render(tree());
       await flush();
