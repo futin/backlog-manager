@@ -5472,6 +5472,13 @@ export function classifyWorktreeRemove({ status, stderr }) {
   return 'other';
 }
 
+// Whether a refused `worktree remove` refused only because there is nothing left to remove: git no longer knows the tree AND its directory is not there. Both
+// halves, because either alone is a real refusal — a directory git has unregistered is still on the disk, and a locked tree whose directory somebody deleted is
+// still registered and still holds its branch. `cleanup` and `abort` both ask it, so the two cannot come to disagree about what "already gone" means.
+function worktreeAlreadyGone({ stderr }, target) {
+  return /is not a working tree/.test(stderr ?? '') && !fs.existsSync(target);
+}
+
 // Finishes the delete git began and could not complete, and PROVES it: the directory is checked for afterwards, because `rm -rf`
 // exiting 0 is not the question — whether the path is gone is. Only ever called with the literal `<root>/.worktrees/<id>` path
 // this run created and only after `classifyWorktreeRemove` said 'failed-delete'; never a path read back from anywhere else.
@@ -5544,7 +5551,7 @@ function cmdCleanup(argv) {
   const kind = removed.timedOut !== null ? 'timed-out' : classifyWorktreeRemove({ status: removed.status, stderr: removed.stderr });
   const said = (removed.stderr || '').split('\n').find((l) => l.trim() !== '') ?? `git worktree remove exited ${removed.status}`;
   // Asked again, so a second call over a finished cleanup is a no-op rather than a failure.
-  const alreadyGone = kind === 'other' && /is not a working tree/.test(removed.stderr || '') && !fs.existsSync(target);
+  const alreadyGone = kind === 'other' && worktreeAlreadyGone(removed, target);
   const word = merged ? 'merged' : 'branched';
   const host = hostIdentity();
   // What a person has to know about the item itself comes first: the work is safe, and only the directory is left.
@@ -7973,12 +7980,18 @@ function cmdReconcile(argv) {
 }
 
 // --- abort ----------------------------------------------------------------
-// Tears down every queue item's worktree and branch (best-effort — a
-// worktree/branch git has never heard of, or already removed, just fails
-// these calls harmlessly; abort does not treat that as fatal, since it is
-// exactly the state abort is trying to reach anyway), then finishes the run
+// Tears down every queue item's worktree and branch, then finishes the run
 // as `aborted` via the SAME cmdFinish this file's own `finish` command
 // uses.
+//
+// Best-effort, and a failed git call is harmless in ONE case only: git no
+// longer knows the worktree or the branch, which is exactly the state abort
+// is trying to reach. Any other refusal — a locked worktree, a file that
+// cannot be deleted, a ref another process holds — leaves something on the
+// disk, so it is answered the way a call that hit its time limit is (#1139):
+// one `attention` entry quoting git, the item counted as unfinished instead
+// of removed, and on to the next item. Never a second `--force` and never an
+// `unlock`: a lock is somebody's decision. None of it stops the run ending.
 //
 // ONE exemption to that teardown, and it is deliberate: an item whose
 // worktree copy still carries an in-progress `phase:` marker has its
@@ -8132,10 +8145,11 @@ function cmdAbort() {
   const preservedIds = [];
   const keptBranchIds = [];
   const keptItemIds = [];
-  // Items a git call of the teardown hit its limit on, or whose live pid `ps` did not name: neither removed nor kept on purpose, so in neither count.
+  // Items a git call of the teardown refused or hit its limit on, or whose live pid `ps` did not name: neither removed nor kept on purpose, so in neither count.
   const unfinishedIds = [];
   const deadline = Date.now() + abortBudgetMs();
   const within = (full) => abortLimit(full, deadline - Date.now());
+  const gitSaid = (result) => (result.stderr ?? '').trim() || result.error?.message || `it ended with ${result.status ?? result.signal}`;
   const signalledIds = [];
 
   // #427: what the teardown below decides, collected rather than written. The teardown is all subprocesses, so it runs outside the lock (`mutateRun` forbids
@@ -8331,23 +8345,34 @@ function cmdAbort() {
       // (which only ever touch THIS item's own worktree/branch, never the
       // main tree's own working copy) simply do not carry.
       const removeArgs = ['-C', projectRoot, 'worktree', 'remove', '--force', item.worktree];
-      const removed = runBounded('git', removeArgs, { timeout: within(worktreeTimeoutMs()) }, { timeoutAsResult: true });
-      if (removed.timedOut !== null) {
-        // Killed at its limit, so the tree may be whole, half deleted or gone, and may still hold the branch. The item is not reported as removed, its branch
-        // is left alone, and the loop goes on: one stalled filesystem must not leave the other items' trees behind and the run unended.
+      const removed = runBounded('git', removeArgs, { encoding: 'utf8', timeout: within(worktreeTimeoutMs()) }, { timeoutAsResult: true });
+      if (removed.timedOut !== null || (removed.status !== 0 && !worktreeAlreadyGone(removed, item.worktree))) {
+        // Killed at its limit, so the tree may be whole, half deleted or gone, or refused, so something of it is still there; either way it may still hold the
+        // branch. The item is not reported as removed, its branch is left alone, and the loop goes on: one stalled filesystem or one locked tree must not leave
+        // the other items' trees behind and the run unended.
         const branchLine =
           item.stage === 'branched'
             ? `Branch ${item.branch} was KEPT: the item finished as 'branched', so that branch is the deliverable and was never merged into main.`
             : item.branch
               ? `Branch ${item.branch} was left alone; once the worktree is gone, delete it with \`git -C ${projectRoot} branch -D ${item.branch}\`.`
               : 'No branch is recorded for it.';
-        attention.push({
-          id: item.id,
-          kind: 'parked',
-          detail:
+        let problem;
+        if (removed.timedOut !== null) {
+          problem =
             `abort could not finish removing worktree ${item.worktree}: ${removed.timedOut}. It may be partly deleted. Find what stalled it, then run ` +
-            `\`git -C ${projectRoot} worktree remove --force ${item.worktree}\` by hand. ${branchLine}`
-        });
+            `\`git -C ${projectRoot} worktree remove --force ${item.worktree}\` by hand.`;
+        } else if (classifyWorktreeRemove(removed) === 'failed-delete' || /is not a working tree/.test(removed.stderr ?? '')) {
+          // Already unregistered, so the command above would only answer "is not a working tree": what is left is a plain directory. `finishFailedDelete` is not
+          // called on it, because its licence covers only the literal path `cleanup` builds, and this path was read back from the run file.
+          problem =
+            `abort could not remove worktree ${item.worktree}: ${gitSaid(removed)}. git no longer tracks that directory, and something of it is still there: ` +
+            `look at what is in it, then delete it by hand.`;
+        } else {
+          problem =
+            `abort could not remove worktree ${item.worktree}: git refused (${gitSaid(removed)}). Nothing was forced. Clear what git names, then run ` +
+            `\`git -C ${projectRoot} worktree remove --force ${item.worktree}\` by hand.`;
+        }
+        attention.push({ id: item.id, kind: 'parked', detail: `${problem} ${branchLine}` });
         unfinishedIds.push(item.id);
         continue;
       }
@@ -8381,7 +8406,8 @@ function cmdAbort() {
         // was already deleted by the run itself at merge time (§9), which
         // makes this call a harmless no-op for that stage rather than a
         // second case needing its own guard.
-        const deleted = runBounded('git', ['-C', projectRoot, 'branch', '-D', item.branch], { timeout: within(spawnTimeoutMs()) }, { timeoutAsResult: true });
+        const deleteArgs = ['-C', projectRoot, 'branch', '-D', item.branch];
+        const deleted = runBounded('git', deleteArgs, { encoding: 'utf8', timeout: within(spawnTimeoutMs()) }, { timeoutAsResult: true });
         if (deleted.timedOut !== null) {
           attention.push({
             id: item.id,
@@ -8390,6 +8416,23 @@ function cmdAbort() {
           });
           unfinishedIds.push(item.id);
           continue;
+        }
+        if (deleted.status !== 0) {
+          // "No such branch" and a real refusal both exit 1, so the ref itself is asked. Only its own exit 1 says the branch is gone; no answer is not that. Not
+          // `branchExists`, which throws on a timeout, and here that would end the abort half way through the queue and outside the shared budget.
+          const refArgs = ['-C', projectRoot, 'show-ref', '--verify', '--quiet', branchRef(item.branch)];
+          const ref = runBounded('git', refArgs, { timeout: within(spawnTimeoutMs()) }, { timeoutAsResult: true });
+          if (ref.timedOut !== null || ref.status !== 1) {
+            attention.push({
+              id: item.id,
+              kind: 'parked',
+              detail:
+                `abort could not delete branch ${item.branch}: git refused (${gitSaid(deleted)}). ${item.worktree ? "The item's worktree is gone; the branch is not. " : ''}` +
+                `Clear what git names, then run \`git -C ${projectRoot} branch -D ${item.branch}\` by hand.`
+            });
+            unfinishedIds.push(item.id);
+            continue;
+          }
         }
       }
     }

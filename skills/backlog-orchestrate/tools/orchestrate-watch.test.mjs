@@ -29,10 +29,13 @@ import {
   GROOMED_BUG_BODY,
   apiItem,
   gateRoutes,
+  gitOk,
   limitTranscriptAs,
   loginAs,
+  mergeCheckFixture,
   orchFixture,
   posts,
+  readRunJson,
   run,
   runApi,
   runAs,
@@ -40,6 +43,7 @@ import {
   seedReadyTask,
   trackerFixture,
   transcriptAs,
+  treeListing,
   withApi,
   writeControl
 } from './orchestrate-test-lib.mjs';
@@ -1499,6 +1503,134 @@ test('abort keeps a parked and a failed item\'s worktree and branch, and still t
   assert.deepEqual(kept, ['task-63', 'task-64']);
   assert.match(out.stdout, /removed 1 item\(s\) \(task-65\)/);
   assert.match(out.stdout, /kept 2 parked\/failed item\(s\) \(task-63, task-64/);
+});
+
+/* #1139: git said no. Abort read only whether its two git calls had hit their limit, so a refusal passed for a removal: the item was listed as removed with its
+   tree and branch still on disk, and nobody was told. Two dispatched items in each case, `task-1` the one git refuses, so that what a refusal must not stop is
+   asserted beside what it must report. */
+function refusedFixture(t) {
+  const fx = mergeCheckFixture(t, { ids: ['task-1', 'task-2'] });
+  const tree = (id) => path.join(fx.project, '.worktrees', id);
+  for (const id of ['task-1', 'task-2']) {
+    const staged = run(fx.project, fx.home, 'stage', id, 'dispatched', '--worktree', tree(id), '--branch', `backlog/${id}`);
+    assert.equal(staged.status, 0, staged.stderr);
+  }
+  return { ...fx, tree: tree('task-1'), otherTree: tree('task-2') };
+}
+
+/** What every refusal has in common. Returns the one attention entry's text. */
+function assertOneRefused(fx, out) {
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /removed 1 item\(s\) \(task-2\);/);
+  assert.match(out.stdout, /could not finish 1 item\(s\) \(task-1 /);
+  assert.equal(fs.existsSync(fx.otherTree), false, 'the item after the refused one was not torn down');
+  assert.ok(!branchList(fx.project).includes('backlog/task-2'));
+  const state = readRunJson(fx);
+  assert.equal(state.status, 'aborted');
+  assert.deepEqual(
+    state.attention.map((a) => [a.id, a.kind]),
+    [['task-1', 'parked']]
+  );
+  return state.attention[0].detail;
+}
+
+test('abort: git refuses to remove a locked worktree — the tree and the branch stay, the entry quotes git, and the next item is torn down', (t) => {
+  const fx = refusedFixture(t);
+  gitOk(fx.project, 'worktree', 'lock', fx.tree);
+
+  const detail = assertOneRefused(fx, run(fx.project, fx.home, 'abort'));
+
+  assert.ok(fs.existsSync(path.join(fx.tree, 'src', 'a.ts')), 'a locked tree was deleted');
+  assert.ok(treeListing(fx.project).includes(fx.tree), 'the locked tree was unregistered');
+  assert.ok(branchList(fx.project).includes('backlog/task-1'));
+  assert.match(detail, /cannot remove a locked working tree/);
+  assert.ok(detail.includes(`worktree remove --force ${fx.tree}`), detail);
+  assert.ok(detail.includes('branch -D backlog/task-1'), detail);
+});
+
+// Gone from the disk is not gone from git: a locked tree whose directory was deleted by hand is still registered and still holds its branch.
+test('abort: git refuses to remove a locked worktree whose directory is gone — still a refusal, never "already removed"', (t) => {
+  const fx = refusedFixture(t);
+  gitOk(fx.project, 'worktree', 'lock', fx.tree);
+  fs.rmSync(fx.tree, { recursive: true, force: true });
+
+  const detail = assertOneRefused(fx, run(fx.project, fx.home, 'abort'));
+
+  assert.ok(treeListing(fx.project).includes(fx.tree));
+  assert.ok(branchList(fx.project).includes('backlog/task-1'));
+  assert.match(detail, /cannot remove a locked working tree/);
+});
+
+test(
+  'abort: git refuses to finish a worktree holding an undeletable file — the directory and the branch stay, and the entry offers no worktree remove',
+  { skip: process.getuid?.() === 0 && 'root deletes from a read-only directory' },
+  (t) => {
+    const fx = refusedFixture(t);
+    const held = path.join(fx.tree, 'held');
+    fs.mkdirSync(held);
+    fs.writeFileSync(path.join(held, 'file.txt'), 'stays\n');
+    fs.chmodSync(held, 0o555);
+
+    // Given back at once rather than in `t.after`: the fixture's own hook was registered first, runs first, and could not delete the project.
+    let out;
+    try {
+      out = run(fx.project, fx.home, 'abort');
+    } finally {
+      fs.chmodSync(held, 0o755);
+    }
+
+    const detail = assertOneRefused(fx, out);
+    assert.equal(fs.readFileSync(path.join(held, 'file.txt'), 'utf8'), 'stays\n');
+    assert.ok(!treeListing(fx.project).includes(fx.tree), 'git kept the tree registered, so this case no longer tests what it says');
+    assert.ok(branchList(fx.project).includes('backlog/task-1'));
+    assert.match(detail, /failed to delete/);
+    assert.ok(detail.includes(fx.tree), detail);
+    assert.ok(detail.includes('branch -D backlog/task-1'), detail);
+    assert.doesNotMatch(detail, /worktree remove/, 'git no longer tracks that directory, so the command would only be refused');
+  }
+);
+
+test('abort: git refuses to delete a branch whose ref is locked — the worktree is gone, the branch stays and the entry names the command', (t) => {
+  const fx = refusedFixture(t);
+  const lock = path.join(fx.project, '.git', 'refs', 'heads', 'backlog', 'task-1.lock');
+  fs.writeFileSync(lock, '');
+
+  const detail = assertOneRefused(fx, run(fx.project, fx.home, 'abort'));
+
+  assert.equal(fs.existsSync(fx.tree), false);
+  assert.ok(branchList(fx.project).includes('backlog/task-1'));
+  assert.match(detail, /cannot lock ref|task-1\.lock/);
+  assert.ok(detail.includes(`git -C ${fx.project} branch -D backlog/task-1`), detail);
+  assert.doesNotMatch(detail, /worktree remove/);
+});
+
+test('abort: git refuses to remove the locked worktree of a branched item — one entry, which calls the branch the deliverable and never claims a removal', (t) => {
+  const fx = refusedFixture(t);
+  assert.equal(run(fx.project, fx.home, 'merge-mode', 'branch', '--note', 'for this case').status, 0);
+  assert.equal(run(fx.project, fx.home, 'stage', 'task-1', 'branched').status, 0);
+  gitOk(fx.project, 'worktree', 'lock', fx.tree);
+
+  const detail = assertOneRefused(fx, run(fx.project, fx.home, 'abort'));
+
+  assert.match(detail, /deliverable/);
+  assert.doesNotMatch(detail, /still removed|branch -D/);
+  assert.ok(fs.existsSync(fx.tree));
+  assert.ok(branchList(fx.project).includes('backlog/task-1'));
+});
+
+// The one refusal that is not one: git no longer knows the tree or the branch, which is the state abort is after.
+test('abort: a worktree and a branch somebody already removed by hand count as removed, and nobody is told', (t) => {
+  const fx = refusedFixture(t);
+  gitOk(fx.project, 'worktree', 'remove', '--force', fx.tree);
+  gitOk(fx.project, 'branch', '-D', 'backlog/task-1');
+
+  const out = run(fx.project, fx.home, 'abort');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /removed 2 item\(s\) \(task-1, task-2\);/);
+  assert.doesNotMatch(out.stdout, /could not finish/);
+  assert.deepEqual(readRunJson(fx).attention, []);
+  assert.deepEqual(branchList(fx.project), ['main']);
 });
 
 test('abort with no run exits 3', (t) => {

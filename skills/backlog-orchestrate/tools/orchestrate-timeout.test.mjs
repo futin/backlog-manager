@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 // The namespace import is for exports a later case reaches for by name, so a missing export fails ITS case rather
 // than the whole file's link step.
 import * as orch from './orchestrate.mjs';
@@ -107,6 +108,52 @@ test('the runner refuses a call without a limit, and names the command and the l
 
   const refused = orch.runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 10_000 });
   assert.deepEqual([refused.status, refused.stderr, refused.timedOut], [3, 'said\n', null], 'an ordinary failure is a result, never a throw');
+});
+
+/**
+ * Every call in `source` whose result is kept but whose exit status nobody reads (#1139), and how many calls were looked at. A result is a `const`, so only its
+ * own block can read it, and the block ends at the first line indented less than the declaration. Comment lines are dropped first: one that names
+ * `removed.status` reads nothing. Passing means `<name>.status` appears, or the result goes back to the caller, whole or spread.
+ */
+function unreadStatuses(source) {
+  const lines = source.split('\n').map((line) => (/^\s*(\/\/|\/?\*)/.test(line) ? '' : line));
+  const unread = [];
+  let calls = 0;
+  lines.forEach((line, at) => {
+    const found = /^(\s*)const ([\w$]+) = (?:runBounded|spawnSync)\(/.exec(line);
+    if (found === null) return;
+    calls += 1;
+    const [, indent, name] = found;
+    const rest = lines.slice(at + 1);
+    const end = rest.findIndex((l) => l.trim() !== '' && l.search(/\S/) < indent.length);
+    const block = (end === -1 ? rest : rest.slice(0, end)).join('\n');
+    const id = name.replaceAll('$', '\\$');
+    if (!new RegExp(`(?<![\\w$.])${id}\\??\\.status\\b|\\breturn (?:\\{ \\.\\.\\.)?${id}\\b(?![.?])`).test(block)) unread.push(at + 1);
+  });
+  return { calls, unread };
+}
+
+test('no tool keeps the result of a program it ran without reading its exit status: a refusal comes back with no timeout and no error (#1139)', () => {
+  const bad = 'function f() {\n  const r = runBounded(a);\n  // r.status\n  if (r.timedOut !== null) return r.timedOut;\n}\nfunction g(r) {\n  return r.status;\n}\n';
+  assert.deepEqual(unreadStatuses(bad), { calls: 1, unread: [2] }, 'a comment, another function or a returned field was read as the status');
+  for (const use of ['if (r.status !== 0) stop();', 'return r;', 'return { ...r, timedOut: null };']) {
+    assert.deepEqual(unreadStatuses(`function f() {\n  const r = spawnSync(a);\n  ${use}\n}\n`), { calls: 1, unread: [] }, use);
+  }
+
+  const root = fileURLToPath(new URL('../../..', import.meta.url));
+  const files = ['skills', 'scripts']
+    .flatMap((dir) => fs.readdirSync(path.join(root, dir), { recursive: true }).map((file) => path.join(dir, file)))
+    .filter((file) => file.endsWith('.mjs') && !file.endsWith('.test.mjs'));
+  let calls = 0;
+  const offenders = [];
+  for (const file of files) {
+    const read = unreadStatuses(fs.readFileSync(path.join(root, file), 'utf8'));
+    calls += read.calls;
+    offenders.push(...read.unread.map((line) => `${file}:${line}`));
+  }
+  assert.deepEqual(offenders, []);
+  // 62 when this was written. Far fewer means the runner was renamed and nothing was checked, not that the tools stopped starting programs.
+  assert.ok(calls >= 40, `only ${calls} calls found`);
 });
 
 test('worktree: a timed-out show parks the item without saying it is missing or uncommitted', (t) => {
