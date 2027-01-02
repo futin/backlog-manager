@@ -243,9 +243,11 @@ a hand-run terminal with no `CLAUDE_CODE_SESSION_ID`, and anyone at all once the
 instead: an item whose worktree exists and whose stage is still `dispatched` counts as marked (#265). That is the one stage an execute session writes into the
 worktree, and its edits are not committed until the run's next step.
 
-- **No marker** → it tears the item down: `git worktree remove --force` on the worktree, `git branch -D` on the branch, best-effort (a worktree or branch git
-  has never heard of just fails harmlessly — that is the state abort is trying to reach anyway). A removal that hits its time limit is not that case: abort
-  leaves the branch, records an `attention` entry with the tree's path and the commands to finish by hand, and goes on to the next item.
+- **No marker** → it tears the item down: `git worktree remove --force` on the worktree, `git branch -D` on the branch. A failure is harmless only when git no
+  longer knows the worktree or the branch and nothing of it is left — that is the state abort is trying to reach anyway. A removal git refuses (a locked
+  worktree, a file it cannot delete, a ref another process holds) or one that hits its time limit is not that case: abort forces nothing further, leaves the
+  branch when it was the worktree that would not go, records an `attention` entry with git's words and the commands to finish by hand, counts the item among
+  those it could not finish, and goes on to the next item. It still exits `0` and the run still ends.
 - **No marker, but its session's pid is alive and `ps` did not name it** (it hit its limit, failed or is missing) → it keeps **both** the worktree and the
   branch and signals nothing: that pid may be the item's session, still writing. The `attention` entry names the pid, how to check it and what to run after.
 - **No marker, but the item finished `branched`** → the worktree still goes, and the **branch is kept**. Under branch mode that branch was never merged into
