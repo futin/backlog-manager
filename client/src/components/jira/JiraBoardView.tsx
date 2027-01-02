@@ -5,6 +5,7 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useJiraMoves } from '../../hooks/useJiraMoves';
 import { useJiraView } from '../../hooks/useJiraView';
+import { useJiraWorktrees } from '../../hooks/useJiraWorktrees';
 import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
 import { useLaneFolds } from '../../hooks/useLaneFolds';
 import { useNow } from '../../hooks/useNow';
@@ -24,7 +25,7 @@ import {
   type JiraBoardFilters,
   type JiraPanelFilters
 } from '../../lib/jira-filters';
-import { fetchJiraBoardStatuses, fetchJiraWorktrees } from '../../lib/jira-api';
+import { fetchJiraBoardStatuses } from '../../lib/jira-api';
 import { jiraUnreadLine } from '../../lib/jira-config';
 import { viewParents, type JiraChildrenIndex } from '../../lib/jira-lanes';
 import { ticketWorktrees } from '../../lib/jira-branch-choice';
@@ -32,7 +33,7 @@ import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter, type DeliveryFilter } 
 import { endedByKey, filteredBoard, sessionCells } from '../../lib/jira-deck';
 import { offBoardLaneIssues } from '../../lib/jira-list';
 import type { JiraPage } from '../../lib/jira-page';
-import type { JiraAction, JiraIssue, JiraIssueStatus, JiraLiveSession, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
+import type { JiraAction, JiraIssue, JiraIssueStatus, JiraLiveSession, JiraWorktree } from '../../../../shared/types';
 import { FilterBar, FilterSection } from '../FilterBar';
 import { Band } from '../ui/Band';
 import { Chip } from '../ui/Chip';
@@ -119,13 +120,13 @@ const NO_WROTE = (): void => {};
  * are drawn in both views — type, assignee and sprint describe an issue, and the List's rows are issues now. The band's sub stays the board's (`bandSub`) in
  * either view.
  *
- * **Worktree chips** (Jira repo/branch, spec §5.5; DESIGN.md §8.9.1). The page reads `GET /api/jira/worktrees` ONCE on mount and again only when the SET of
- * live keys changes — a Start or a Stop landing — compared as a sorted, joined key list, so a status reload that hands back a
- * new `live` object with the same keys, or a render, asks for nothing. It is not a poller: nothing runs on a clock, and a tree made in a terminal shows up at
- * the next mount or live change. That includes a Start's own tree (final review, M5): the session cuts it with `jira.mjs worktree` some time after the key
- * goes live, so the re-read that Start triggers usually lands before the tree exists, and its chip appears on the next change of live keys or a remount.
- * A failed read is not an error state — no chip is drawn and nothing is said, because the chip is a convenience and Setup is
- * where the trees' health is. While a re-read is out the previous answer stays drawn, so a chip does not blink off between a Start and its answer.
+ * **Worktree chips** (Jira repo/branch, spec §5.5; DESIGN.md §8.9.1). The page reads the trees through `useJiraWorktrees`: on mount, when the SET of live keys
+ * changes — a Start or a Stop landing — and on that hook's clock while a key is live, which is when a Start's own tree appears: the session cuts it with
+ * `jira.mjs worktree` some time after the key goes live, so the re-read that Start triggers usually lands before the tree exists (#1141). The set is compared
+ * as a sorted, joined key list, so a status reload that hands back a new `live` object with the same keys, or a render, asks for nothing. With no key live
+ * nothing runs on a clock, and a tree made in a terminal shows up at the next mount or live change. A failed read is not an error state — nothing is said, and
+ * the chips already drawn stay, because the chip is a convenience and Setup is where the trees' health is. While a re-read is out the previous answer stays
+ * drawn, so a chip does not blink off between a Start and its answer.
  *
  * `nudge` is `JiraView`'s write counter (Jira phase 3, R7), handed to `useJiraBoard` as given: this page neither reads nor bumps it, so a write in the modal
  * re-reads the list without the modal and the board knowing about each other.
@@ -172,15 +173,12 @@ export function JiraBoardView({
   const live = data?.live ?? NO_LIVE;
   // The set of live keys as a string, so the worktrees read below is keyed on WHICH keys are live and not on the `live` object's identity.
   const liveKeys = Object.keys(live).sort().join(',');
-  const worktrees = useFetched(board === null ? null : (signal) => fetchJiraWorktrees(signal), [liveKeys]);
-  const lastTrees = useRef<JiraWorktreesPayload | null>(null);
-  if (worktrees.status === 'ok') lastTrees.current = worktrees.value;
-  else if (worktrees.status === 'failed') lastTrees.current = null;
-  const treesOf = (key: string): readonly JiraWorktree[] => (lastTrees.current === null ? NO_TREES : ticketWorktrees(key, lastTrees.current));
+  const trees = useJiraWorktrees({ on: board !== null, key: liveKeys, live: liveKeys !== '' });
+  const treesOf = (key: string): readonly JiraWorktree[] => (trees === null ? NO_TREES : ticketWorktrees(key, trees));
   // The board's workflow statuses, so the Status filter offers a chip for a status no loaded ticket sits in yet (`boardFilterOptions`). Re-read on a board
   // switch and on each sweep's `polledAt`, because a sweep can bring the board's first ticket of a new project or issue type. That costs Jira nothing while
   // the server's hour-long cache holds the project; on a cold one the first `polledAt` lands while the board switch's own read is still out, and the server
-  // answers both from one call per project (#882). Held across a re-read and dropped only on a failure or a board switch, like the worktrees above:
+  // answers both from one call per project (#882). Held across a re-read and dropped only on a failure or a board switch:
   // a failed read just leaves the chips the loaded list offers, which is what the panel drew before the catalogue existed.
   const boardId = board?.id ?? null;
   const catalogueRead = useFetched(boardId === null ? null : (signal) => fetchJiraBoardStatuses(boardId, signal), [boardId, list.polledAt]);

@@ -180,6 +180,7 @@ const WRAPPERS: readonly Wrapper[] = [
   { file: DASHBOARDS, name: 'post', bodyArg: 1 },
   { file: SKILLS_GROUP, name: 'write', bodyArg: 1 },
   { file: 'client/src/components/jira/JiraTicketBody.tsx', name: 'write', bodyArg: 1 },
+  { file: 'client/src/hooks/useJiraMentions.ts', name: 'attempt', bodyArg: 1 },
   { file: 'client/src/hooks/useJiraMentions.ts', name: 'write', bodyArg: 1 }
 ];
 

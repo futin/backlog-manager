@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { asMentionsFailure, type JiraMentionsFailure } from '../lib/jira-mentions';
+import { UNANSWERED_WRITE } from '../lib/http';
+import { JIRA_NO_ANSWER } from '../lib/jira-config';
+import { asMentionsFailure, mentionsWriteFailure, UNANSWERED_REPLY, type JiraMentionsFailure } from '../lib/jira-mentions';
+import { newerStamp } from '../lib/newer-stamp';
 import { fetchJiraMentions, postJiraMentions, postJiraReply, type JiraMentionsWriteBodies } from '../lib/jira-api';
 import {
   JIRA_MENTIONS_DISMISS_MAX,
@@ -46,6 +49,13 @@ import { useNewestReadPoll } from './useNewestReadPoll';
  * `dismiss` and `restore` also RESOLVE their own outcome (`JiraMentionsWrite`) — still never rejecting, and still raising `error` for the band — because
  * the mention modal sits over that band under a scrim, and a refusal it cannot see is a click that did nothing. `error` alone would not do: it is shared
  * with the poll, so the modal could not tell its own write's refusal from a read's.
+ *
+ * **One ticket's writes go out one at a time, and each caller gets the outcome of its own** (#1141). The same write pressed again joins the one that is out; a
+ * different one waits for it and is then sent, whatever that one's outcome. Two tickets never wait for each other.
+ *
+ * **A write nobody can vouch for is read again** (#1141). Only a 4xx is a refusal (`mentionsWriteFailure`). After no answer or a 5xx the write may have
+ * landed, so the mentions and the shell status are read at once and the sentence stays over that one answer, which alone would not explain itself; the next
+ * good read after it clears it. Nothing is ever sent again by itself.
  */
 export type JiraMentionsWrite = { ok: true } | { ok: false; message: string };
 
@@ -67,6 +77,19 @@ export interface JiraMentionsState {
    * "Posted" from `ok`, and an `ok` for a click whose post it never saw land would say so over a post that then failed.
    */
   postReply: (key: string, text: string) => Promise<JiraReplyWrite>;
+}
+
+/** One write of a ticket that is out or waiting its turn. `ids` is what a dismiss was asked for, `[]` for the other two. */
+interface TicketWrite {
+  action: 'dismiss' | 'restore' | 'discard';
+  ids: string[];
+  outcome: Promise<JiraMentionsWrite>;
+}
+
+/** A ticket's writes in order, and the ids its dismisses have landed since the first of them went out. Dropped with the last write. */
+interface TicketQueue {
+  writes: TicketWrite[];
+  landed: Set<string>;
 }
 
 /**
@@ -97,9 +120,11 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
   // The shell's `reload` is a fresh closure per render in some providers; a ref keeps `write` stable.
   const reloadStatus = useRef(status.reload);
   reloadStatus.current = status.reload;
-  // Keys whose dismiss or restore is still out: a double click would send a second POST that the server answers 400 ("not an open mention"), and that
-  // refusal would land in the band over a click that had in fact worked.
-  const writing = useRef(new Set<string>());
+  // The dismisses, restores and discards that are out, by ticket. A double click must not send a second POST: the server answers it 400 ("not an open
+  // mention"), and that refusal would land in the band over a click that had in fact worked.
+  const writing = useRef(new Map<string, TicketQueue>());
+  // The sentence of a write nobody could vouch for, while it may still be on screen; `reread` once one good read has been drawn under it.
+  const doubt = useRef<{ failure: JiraMentionsFailure; reread: boolean } | null>(null);
   // Guards the writes' state against a hook that unmounted while a POST was out; the poll's own reads are retired by `useNewestReadPoll`.
   const mounted = useMountedRef();
 
@@ -109,11 +134,16 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
   const { reload, supersede } = useNewestReadPoll((signal) => fetchJiraMentions(signal), {
     enabled,
     onAnswer: (data) => {
-      setState({ data, loading: false, error: null });
+      // The read asked for BECAUSE of the doubt keeps the sentence, which would otherwise be gone within a second; the next one drops it.
+      if (doubt.current?.reread) doubt.current = null;
+      if (doubt.current !== null) doubt.current.reread = true;
+      setState({ data, loading: false, error: doubt.current?.failure ?? null });
       return nextDelay(data, Date.now());
     },
     onFailure: (e) => {
-      setState((prev) => ({ data: prev.data, loading: false, error: asMentionsFailure(e) }));
+      const failure = doubt.current?.failure ?? asMentionsFailure(e);
+      if (doubt.current !== null) doubt.current.reread = true;
+      setState((prev) => ({ data: prev.data, loading: false, error: failure }));
       return JIRA_STATUS_FLOOR_MS;
     }
   });
@@ -126,9 +156,7 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
   const ownPolled = state.data !== null && state.data.configured ? state.data.polledAt : null;
   useEffect(() => {
     if (statusPolled === null || ownPolled === null) return;
-    const theirs = Date.parse(statusPolled);
-    const mine = Date.parse(ownPolled);
-    if (!Number.isNaN(theirs) && !Number.isNaN(mine) && theirs > mine) reload();
+    if (newerStamp(statusPolled, ownPolled)) reload();
   }, [statusPolled, ownPolled, reload]);
 
   // A write's answer replaces `data` and re-arms the timer from its stamp. `supersede` retires any read still in flight, so an older GET cannot land over
@@ -138,6 +166,7 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
   const landed = useCallback(
     (data: JiraMentionsPayload): { ok: true } => {
       if (!mounted.current) return { ok: true };
+      doubt.current = null;
       supersede(nextDelay(data, Date.now()));
       setState({ data, loading: false, error: null });
       reloadStatus.current();
@@ -145,20 +174,36 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
     },
     [mounted, supersede]
   );
-  const failed = useCallback((e: unknown): { ok: false; message: string } => {
-    const failure = asMentionsFailure(e);
-    if (mounted.current) setState((prev) => ({ ...prev, error: failure }));
-    return { ok: false, message: failure.message };
-  }, []);
-  const write = useCallback(
-    async <P extends keyof JiraMentionsWriteBodies>(path: P, body: JiraMentionsWriteBodies[P]): Promise<JiraMentionsWrite> => {
+  // `unanswered` is the write's own sentence for no answer. Anything but a refusal may have landed, so it reads again as `landed` does — see the header.
+  const failed = useCallback(
+    (e: unknown, unanswered: string): { outcome: { ok: false; message: string }; refused: boolean } => {
+      const { failure, refused } = mentionsWriteFailure(e, unanswered);
+      if (mounted.current) {
+        doubt.current = refused ? null : { failure, reread: false };
+        setState((prev) => ({ ...prev, error: failure }));
+        if (!refused) {
+          void reload();
+          reloadStatus.current();
+        }
+      }
+      return { outcome: { ok: false, message: failure.message }, refused };
+    },
+    [mounted, reload]
+  );
+  const attempt = useCallback(
+    async <P extends keyof JiraMentionsWriteBodies>(path: P, body: JiraMentionsWriteBodies[P]): Promise<{ outcome: JiraMentionsWrite; refused: boolean }> => {
       try {
-        return landed(await postJiraMentions(path, body));
+        return { outcome: landed(await postJiraMentions(path, body)), refused: false };
       } catch (e) {
-        return failed(e);
+        // A sweep saves nothing of the person's, so its sentence does not say that something may be saved.
+        return failed(e, path === 'sweep' ? JIRA_NO_ANSWER : UNANSWERED_WRITE);
       }
     },
     [landed, failed]
+  );
+  const write = useCallback(
+    async <P extends keyof JiraMentionsWriteBodies>(path: P, body: JiraMentionsWriteBodies[P]): Promise<JiraMentionsWrite> => (await attempt(path, body)).outcome,
+    [attempt]
   );
 
   const sweep = useCallback(async (): Promise<void> => {
@@ -170,38 +215,60 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
     }
   }, [write]);
 
-  // A second dismiss or restore for a key already out resolves `ok` without posting: the first one's answer is the one the caller is waiting on.
-  const once = useCallback(
-    async (key: string, send: () => Promise<JiraMentionsWrite>): Promise<JiraMentionsWrite> => {
-      if (writing.current.has(key)) return { ok: true };
-      writing.current.add(key);
-      try {
-        return await send();
-      } finally {
-        writing.current.delete(key);
-      }
+  // One ticket's writes, in turn (see the header). A call that asks for what the LAST write in the queue already does gets that write's promise and sends
+  // nothing; only the last one counts, because a dismiss pressed after a restore means the ticket to end up dismissed. Any other call is sent once the write
+  // before it has settled. `send` is handed the ids this queue's dismisses have landed, as they stand when its turn comes.
+  const inTurn = useCallback(
+    (key: string, action: TicketWrite['action'], ids: string[], send: (landed: Set<string>) => Promise<JiraMentionsWrite>): Promise<JiraMentionsWrite> => {
+      const queue = writing.current.get(key) ?? { writes: [], landed: new Set<string>() };
+      const before = queue.writes.at(-1);
+      if (before !== undefined && before.action === action && ids.every((id) => before.ids.includes(id))) return before.outcome;
+      const run = before === undefined ? send(queue.landed) : before.outcome.then(() => send(queue.landed));
+      const entry: TicketWrite = {
+        action,
+        ids,
+        outcome: run.finally(() => {
+          queue.writes.splice(queue.writes.indexOf(entry), 1);
+          if (queue.writes.length === 0) writing.current.delete(key);
+        })
+      };
+      queue.writes.push(entry);
+      writing.current.set(key, queue);
+      return entry.outcome;
     },
     []
   );
   // In groups of what the server takes in one body, one after another inside the key's one write (#881): a ticket can hold up to 100 open mentions, and a
   // body past the cap is a 400 for all of them. The first refusal ends it and is the answer; the groups before it stay dismissed, and the last one that
-  // landed is what the page shows.
+  // landed is what the page shows. An id a dismiss before this one has landed is left out, because the server refuses the whole body for it.
   const dismiss = useCallback(
     (key: string, ids: string[]) =>
-      once(key, async () => {
-        let outcome = await write('dismiss', { key, commentIds: ids.slice(0, JIRA_MENTIONS_DISMISS_MAX) } satisfies JiraMentionsDismissRequest);
-        for (let at = JIRA_MENTIONS_DISMISS_MAX; outcome.ok && at < ids.length; at += JIRA_MENTIONS_DISMISS_MAX) {
-          outcome = await write('dismiss', { key, commentIds: ids.slice(at, at + JIRA_MENTIONS_DISMISS_MAX) } satisfies JiraMentionsDismissRequest);
+      inTurn(key, 'dismiss', ids, async (landedIds) => {
+        const open = ids.filter((id) => !landedIds.has(id));
+        let outcome: JiraMentionsWrite = { ok: true };
+        for (let at = 0; outcome.ok && at < open.length; at += JIRA_MENTIONS_DISMISS_MAX) {
+          const commentIds = open.slice(at, at + JIRA_MENTIONS_DISMISS_MAX);
+          outcome = await write('dismiss', { key, commentIds } satisfies JiraMentionsDismissRequest);
+          if (outcome.ok) for (const id of commentIds) landedIds.add(id);
         }
         return outcome;
       }),
-    [once, write]
+    [inTurn, write]
   );
-  const restore = useCallback((key: string) => once(key, () => write('restore', { key } satisfies JiraMentionsKeyRequest)), [once, write]);
+  const restore = useCallback(
+    (key: string) =>
+      inTurn(key, 'restore', [], async (landedIds) => {
+        const { outcome, refused } = await attempt('restore', { key } satisfies JiraMentionsKeyRequest);
+        // The ids are open again, or may be, so a dismiss behind this one has to send them. A refused restore opened nothing.
+        if (!refused) landedIds.clear();
+        return outcome;
+      }),
+    [inTurn, attempt]
+  );
 
-  const discardDraft = useCallback((key: string) => once(key, () => write('draft/discard', { key } satisfies JiraMentionsKeyRequest)), [once, write]);
+  const discardDraft = useCallback((key: string) => inTurn(key, 'discard', [], () => write('draft/discard', { key } satisfies JiraMentionsKeyRequest)), [inTurn, write]);
 
-  // Single-flight per key, sharing the OUTCOME: the second caller gets the first one's promise (a `once` would resolve it `ok` without a post). The
+  // Single-flight per key, sharing the OUTCOME: the second caller gets the first one's promise. Not `inTurn`'s queue: a reply waits for no other write. The
   // server's own `replying` set is the cross-tab guard; this one stops a double click here from drawing a 409 over a post that worked.
   const replying = useRef(new Map<string, Promise<JiraReplyWrite>>());
   const postReply = useCallback(
@@ -213,7 +280,7 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
           const { payload, posted } = await postJiraReply(key, text);
           return { ...landed(payload), posted };
         } catch (e) {
-          return failed(e);
+          return failed(e, UNANSWERED_REPLY).outcome;
         } finally {
           replying.current.delete(key);
         }

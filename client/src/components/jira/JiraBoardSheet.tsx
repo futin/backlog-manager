@@ -6,6 +6,7 @@ import { useMountedRef } from '../../hooks/useMountedRef';
 import { useNow } from '../../hooks/useNow';
 import { JIRA_CUSTOM_QUERY, JIRA_QUERY_PRESETS, type JiraQueryPreset } from '../../lib/jira';
 import { checkJql, deleteJiraBoard, fetchJiraBoardIssuesFor, saveJiraBoard, searchJira } from '../../lib/jira-api';
+import { createLimiter, type Limiter } from '../../lib/limiter';
 import { pollAge } from '../../lib/tracker';
 import {
   DEFAULT_JIRA_INTERVAL,
@@ -58,12 +59,22 @@ import { SettingsRow } from '../ui/SettingsRow';
  * disabled. Closing it used to drop every edit, and the refusal arrived with no sheet to draw it. A server that never answers ends at the write's own
  * deadline (`WRITE_FETCH_TIMEOUT_MS`), which is a refusal like any other.
  *
+ * **And its fields cannot be changed** (#1141): the three sections sit in one `<fieldset disabled={busy}>`. A save carries the fields as they were when it left
+ * and then closes the sheet, so what was typed in those seconds was lost without a word. One fieldset and not a `disabled` per control, because a field added
+ * later is then held too; the roots `Popover` is drawn in place, so its matches are inside it. A refusal enables everything again with what was typed.
+ *
+ * **Every stored row is checked when the sheet opens, two at a time** (#1141). Each check is a Jira call, so a board with twenty queries would otherwise send
+ * twenty at once; the sheet makes one limiter and hands it to its rows (`JIRA_JQL_CHECKS_AT_ONCE`).
+ *
  * Escape: the shell (`FormSheet`) is on `useDialogEscape`'s stack, and the two things this sheet opens over itself — the roots `Popover` and the delete
  * `Confirm` — each join the stack while drawn, so a press closes the topmost of them and nothing under it (CLAUDE.md "Escape has one owner…").
  */
 
 /** How long the JQL check waits after the last keystroke — the spec's 500 ms (§6.4), the one home of the number. */
 export const JIRA_JQL_CHECK_DEBOUNCE_MS = 500;
+
+/** How many JQL checks one sheet has out at once. Two, so one slow query does not hold up the whole list, and no board's size decides how hard Jira is hit. */
+export const JIRA_JQL_CHECKS_AT_ONCE = 2;
 
 /**
  * The same wait for the roots search, shorter: a search is a pick a person is waiting to see, where the check line is a verdict they read once they stop.
@@ -100,6 +111,7 @@ export function JiraBoardSheet({
   const { reload } = useJiraContext();
   const mounted = useMountedRef();
   const nextKey = useRef(0);
+  const [checks] = useState(() => createLimiter(JIRA_JQL_CHECKS_AT_ONCE));
   const [name, setName] = useState(board?.name ?? '');
   const [interval, setSyncInterval] = useState<SyncInterval>(board?.interval ?? DEFAULT_JIRA_INTERVAL);
   const [roots, setRoots] = useState<string[]>(board?.roots ?? []);
@@ -254,71 +266,74 @@ export function JiraBoardSheet({
         </div>
       }
     >
-      <section className="jira-sheet-sec" aria-label="Name & sync">
-        <SettingsRow name="Name" hint="how the picker and this page call it">
-          <input className="set-text jira-sheet-name" type="text" aria-label="Board name" value={name} onChange={(e) => setName(e.target.value)} />
-        </SettingsRow>
-        <SettingsRow name="Sync interval" hint="how often this machine asks Jira for this board">
-          <Segmented skin="pill" label="Sync interval" value={interval} options={INTERVAL_OPTIONS} onChange={setSyncInterval} />
-        </SettingsRow>
-      </section>
+      <fieldset className="jira-sheet-fields" disabled={busy}>
+        <section className="jira-sheet-sec" aria-label="Name & sync">
+          <SettingsRow name="Name" hint="how the picker and this page call it">
+            <input className="set-text jira-sheet-name" type="text" aria-label="Board name" value={name} onChange={(e) => setName(e.target.value)} />
+          </SettingsRow>
+          <SettingsRow name="Sync interval" hint="how often this machine asks Jira for this board">
+            <Segmented skin="pill" label="Sync interval" value={interval} options={INTERVAL_OPTIONS} onChange={setSyncInterval} />
+          </SettingsRow>
+        </section>
 
-      <section className="jira-sheet-sec" aria-label="Roots">
-        <h4 className="jira-sheet-sec-title">Roots</h4>
-        <p className="jira-sheet-why">
-          An epic, story or task to follow with everything under it — three levels deep, so an epic brings its stories and their subtasks.
-        </p>
-        {roots.length === 0 ? (
-          <p className="jira-sheet-empty">No roots yet — search below to add one. A board needs at least one root or one query.</p>
-        ) : (
-          roots.map((key) => (
-            <div key={key} className="jira-sheet-root">
-              <span className="jira-sheet-key">{key}</span>
-              {summaries.has(key) && <span className="jira-sheet-match-summary">{summaries.get(key)}</span>}
-              <button type="button" className="jira-sheet-x" aria-label={`Remove ${key}`} onClick={() => setRoots((rs) => rs.filter((r) => r !== key))}>
-                ×
-              </button>
-            </div>
-          ))
-        )}
-        <RootSearch roots={roots} onPick={addRoot} />
-      </section>
-
-      <section className="jira-sheet-sec" aria-label="Queries">
-        <h4 className="jira-sheet-sec-title">Queries</h4>
-        <p className="jira-sheet-why">
-          JQL, run as you on every poll. Start from a preset or write your own; the line under each one is Jira&apos;s answer, checked when you stop typing.
-        </p>
-        <div className="jira-sheet-presets">
-          {JIRA_QUERY_PRESETS.map((preset) =>
-            preset === unresolved && pickingProject ? (
-              <ProjectPick key={preset.chip} projects={projects} onPick={(k) => {
-                  setPickingProject(false);
-                  addRow(preset, k);
-                }} />
-            ) : (
-              <Chip key={preset.chip} size={28} onClick={() => {
-                  if (preset === unresolved) setPickingProject(true);
-                  else addRow(preset);
-                }}>
-                {`+ ${preset.chip}`}
-              </Chip>
-            )
+        <section className="jira-sheet-sec" aria-label="Roots">
+          <h4 className="jira-sheet-sec-title">Roots</h4>
+          <p className="jira-sheet-why">
+            An epic, story or task to follow with everything under it — three levels deep, so an epic brings its stories and their subtasks.
+          </p>
+          {roots.length === 0 ? (
+            <p className="jira-sheet-empty">No roots yet — search below to add one. A board needs at least one root or one query.</p>
+          ) : (
+            roots.map((key) => (
+              <div key={key} className="jira-sheet-root">
+                <span className="jira-sheet-key">{key}</span>
+                {summaries.has(key) && <span className="jira-sheet-match-summary">{summaries.get(key)}</span>}
+                <button type="button" className="jira-sheet-x" aria-label={`Remove ${key}`} onClick={() => setRoots((rs) => rs.filter((r) => r !== key))}>
+                  ×
+                </button>
+              </div>
+            ))
           )}
-          <Chip size={28} onClick={() => addRow(JIRA_CUSTOM_QUERY)}>
-            {`+ ${JIRA_CUSTOM_QUERY.chip}`}
-          </Chip>
-        </div>
-        {rows.length === 0 && <p className="jira-sheet-empty">No queries yet.</p>}
-        {rows.map((row) => (
-          <QueryRow
-            key={row.key}
-            row={row}
-            onChange={(patch) => patchRow(row.key, patch)}
-            onRemove={() => setRows((rs) => rs.filter((r) => r.key !== row.key))}
-          />
-        ))}
-      </section>
+          <RootSearch roots={roots} onPick={addRoot} />
+        </section>
+
+        <section className="jira-sheet-sec" aria-label="Queries">
+          <h4 className="jira-sheet-sec-title">Queries</h4>
+          <p className="jira-sheet-why">
+            JQL, run as you on every poll. Start from a preset or write your own; the line under each one is Jira&apos;s answer, checked when you stop typing.
+          </p>
+          <div className="jira-sheet-presets">
+            {JIRA_QUERY_PRESETS.map((preset) =>
+              preset === unresolved && pickingProject ? (
+                <ProjectPick key={preset.chip} projects={projects} onPick={(k) => {
+                    setPickingProject(false);
+                    addRow(preset, k);
+                  }} />
+              ) : (
+                <Chip key={preset.chip} size={28} onClick={() => {
+                    if (preset === unresolved) setPickingProject(true);
+                    else addRow(preset);
+                  }}>
+                  {`+ ${preset.chip}`}
+                </Chip>
+              )
+            )}
+            <Chip size={28} onClick={() => addRow(JIRA_CUSTOM_QUERY)}>
+              {`+ ${JIRA_CUSTOM_QUERY.chip}`}
+            </Chip>
+          </div>
+          {rows.length === 0 && <p className="jira-sheet-empty">No queries yet.</p>}
+          {rows.map((row) => (
+            <QueryRow
+              key={row.key}
+              row={row}
+              checks={checks}
+              onChange={(patch) => patchRow(row.key, patch)}
+              onRemove={() => setRows((rs) => rs.filter((r) => r.key !== row.key))}
+            />
+          ))}
+        </section>
+      </fieldset>
     </FormSheet>
   );
 }
@@ -441,20 +456,30 @@ type Check = { kind: 'idle' } | { kind: 'checking' } | { kind: 'ok'; count: numb
  * server folds a parse error and the count call's refusal of an unbounded query into one `{ ok: false, message }` (spec §5). A refused CHECK (400, 503) is
  * red too, with the server's sentence: a line that said nothing then would read as a JQL nobody had looked at. An edit, the row's removal and the sheet's close
  * each abort the check that is out (#882), and an aborted check changes nothing on the line: it stays `checking…` until the new text's own check answers.
+ *
+ * The check goes out through the sheet's limiter (`checks`, #1141). The row's first check waits in the sheet's order; one after an edit goes before the rows that
+ * wait, because the person who just stopped typing is looking at this line. `checking…` covers the wait as well as the request: to the reader both are "not
+ * known yet", and a line that said nothing would read as a JQL nobody had looked at. A row edited or removed while it waits sends nothing.
  */
 function QueryRow({
   row,
+  checks,
   onChange,
   onRemove
 }: {
   row: QueryRowState;
+  checks: Limiter;
   onChange: (patch: Partial<Pick<QueryRowState, 'label' | 'jql'>>) => void;
   onRemove: () => void;
 }) {
   const [check, setCheck] = useState<Check>({ kind: 'idle' });
   const now = useNow(check.kind === 'ok' || check.kind === 'bad', 1_000);
+  // Whether this row's JQL was ever edited in this sheet. Compared with the text it arrived with rather than counted by effect runs, which StrictMode doubles.
+  const arrived = useRef(row.jql);
+  const edited = useRef(false);
 
   useEffect(() => {
+    if (row.jql !== arrived.current) edited.current = true;
     const jql = row.jql.trim();
     if (jql === '') {
       setCheck({ kind: 'idle' });
@@ -464,17 +489,21 @@ function QueryRow({
     const timer = setTimeout(() => {
       setCheck({ kind: 'checking' });
       void (async () => {
-        const answer = await checkJql(jql, request.signal);
-        // `checkJql` never rejects: an abort comes back as its `bad` sentence, which is about no JQL anybody is still looking at.
-        if (request.signal.aborted) return;
-        setCheck({ ...answer, at: new Date().toISOString() });
+        try {
+          const answer = await checks.run(() => checkJql(jql, request.signal), { signal: request.signal, ahead: edited.current });
+          // An abort that reached the request comes back as `checkJql`'s `bad` sentence, which is about no JQL anybody is still looking at.
+          if (request.signal.aborted) return;
+          setCheck({ ...answer, at: new Date().toISOString() });
+        } catch {
+          // `checkJql` never rejects, so this is the limiter dropping a check that was aborted while it waited: nothing was sent, and nothing is said.
+        }
       })();
     }, JIRA_JQL_CHECK_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
       request.abort();
     };
-  }, [row.jql]);
+  }, [row.jql, checks]);
 
   const checked = (at: string): string => `checked ${pollAge(at, now) ?? '0 s'} ago`;
 

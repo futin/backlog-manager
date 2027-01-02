@@ -1,5 +1,5 @@
 import type { Settings } from './settings';
-import { errorOf, postJson, sendGet, sendJson } from './http';
+import { doubtfulWrite, errorOf, postJson, sendGet, sendJson } from './http';
 import { jiraActionParam } from '../../../shared/types';
 import type {
   ReviewHalf,
@@ -43,11 +43,12 @@ import type {
   Unchecked
 } from '../../../shared/types';
 import { defaultModeFor } from './jira-actions';
+import { JIRA_NO_ANSWER } from './jira-config';
 import {
-  asMentionsFailure,
   failureOfMentions,
   isJiraThreadPayload,
   isRecord,
+  mentionsWriteFailure,
   readJiraMentions,
   type JiraMentionsFailure
 } from './jira-mentions';
@@ -494,10 +495,13 @@ export interface JiraMentionsWriteBodies {
   'draft/discard': JiraMentionsKeyRequest;
 }
 
-/** A write to one of the mentions routes; resolves the new payload, rejects with a `JiraMentionsFailure`. */
+/** What a failed mentions write says when its body carries no sentence: a 4xx changed nothing and is named by its status, a 5xx may have saved (#1141). */
+const wordlessWrite = (status: number): string => (status >= 500 ? doubtfulWrite(status) : `Jira answered ${status}`);
+
+/** A write to one of the mentions routes; resolves the new payload, rejects with what `mentionsWriteFailure` reads. */
 export async function postJiraMentions<P extends keyof JiraMentionsWriteBodies>(path: P, body: JiraMentionsWriteBodies[P]): Promise<JiraMentionsPayload> {
   const res = await postJson(`/api/jira/mentions/${path}`, body);
-  if (!res.ok) throw failureOfMentions(res.status, res.body, `Jira answered ${res.status}`);
+  if (!res.ok) throw failureOfMentions(res.status, res.body, wordlessWrite(res.status));
   const payload = readJiraMentions(res.body);
   if (payload === null) throw { message: 'malformed response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
   return payload;
@@ -512,7 +516,7 @@ export async function postJiraReply(
   text: string
 ): Promise<{ payload: JiraMentionsPayload; posted: JiraPostedComment }> {
   const res = await postJson('/api/jira/mentions/reply', { key, text } satisfies JiraMentionReplyRequest);
-  if (!res.ok) throw failureOfMentions(res.status, res.body, `Jira answered ${res.status}`);
+  if (!res.ok) throw failureOfMentions(res.status, res.body, wordlessWrite(res.status));
   const body = res.body;
   const posted = isRecord(body) && isRecord(body.posted) ? body.posted : null;
   const payload = readJiraMentions(body);
@@ -525,14 +529,15 @@ export async function postJiraReply(
 /**
  * `POST /api/jira/mentions/sweep` for a caller that has no `useJiraMentions` — the Jira pill's popover. That hook arms its own GET poller and the chip is
  * mounted app-wide, so the chip posts the press itself and re-reads the shell's status for the row's age. Never rejects: a refusal (409 `Jira is not being
- * polled`, 429 with the wait's end, a network failure) resolves as the `JiraMentionsFailure` the row words.
+ * polled`, 429 with the wait's end, no answer) resolves as the `JiraMentionsFailure` the row words. No answer is `JIRA_NO_ANSWER`, not the "may or may not be
+ * saved" of the other writes: a sweep saves nothing of the person's.
  */
 export async function sweepJiraMentions(): Promise<{ ok: true } | { ok: false; failure: JiraMentionsFailure }> {
   try {
     await postJiraMentions('sweep', {});
     return { ok: true };
   } catch (e) {
-    return { ok: false, failure: asMentionsFailure(e) };
+    return { ok: false, failure: mentionsWriteFailure(e, JIRA_NO_ANSWER).failure };
   }
 }
 

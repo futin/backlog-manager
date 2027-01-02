@@ -637,6 +637,76 @@ describe('#882: a request the sheet no longer needs is aborted', () => {
   });
 });
 
+/*
+  #1141: every stored row is checked when the sheet opens, and each check is a Jira call, so a board with six queries used to send six at once. The sheet's
+  limiter lets two out; the rest wait in the sheet's order, reading `checking…` as the ones that are out do. Each answer is held open by hand, by its JQL.
+*/
+describe('#1141: at most two JQL checks are out at once', () => {
+  let landings: Map<string, (count: number) => Promise<void>>;
+  const asked = (): string[] => urls('/api/jira/jql/check').map((u) => new URLSearchParams(u.split('?')[1]).get('jql') ?? '');
+  const lines = (dialog: HTMLElement): (string | null)[] =>
+    Array.from(dialog.querySelectorAll('.jira-sheet-query')).map((q) => q.querySelector('.jira-sheet-check')?.textContent ?? null);
+  const tick = (ms: number): Promise<void> => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+
+  /** The edit sheet of a board with `q1` … `q6` stored, its debounce over: the first checks are out. */
+  async function openSix(): Promise<HTMLElement> {
+    landings = new Map();
+    checkAnswer = (jql) =>
+      new Promise<Response>((resolve) => {
+        landings.set(jql, async (count) => {
+          await act(async () => resolve(await answer({ ok: true, count })));
+        });
+      });
+    const queries = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'].map((jql, i) => ({ id: `q_0000000${i + 1}`, label: `Query ${i + 1}`, jql }));
+    statusAnswer = status({ boards: [board({ name: 'Six', queries })] });
+    await renderSetup();
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    fireEvent.click(within(rowOf('Six')).getByRole('button', { name: 'Edit Six' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit board Six' });
+    await tick(500);
+    return dialog;
+  }
+  const land = async (jql: string, count: number): Promise<void> => {
+    const landing = landings.get(jql);
+    if (landing === undefined) throw new Error(`no check is out for ${jql}`);
+    await landing(count);
+  };
+
+  it('six stored queries: two checks go out, a third when one answers, and all six are checked in the end', async () => {
+    const dialog = await openSix();
+    expect(asked()).toEqual(['q1', 'q2']);
+    // A row still waiting for its turn says the same as one whose check is out: to the reader both are being checked.
+    expect(lines(dialog)).toEqual(Array(6).fill('checking…'));
+
+    await land('q2', 1);
+    expect(asked()).toEqual(['q1', 'q2', 'q3']);
+    expect(lines(dialog)[1]).toContain('1 issue matches');
+    for (const q of ['q1', 'q3', 'q4', 'q5', 'q6']) await land(q, 3);
+    expect(asked()).toEqual(['q1', 'q2', 'q3', 'q4', 'q5', 'q6']);
+    for (const line of lines(dialog)) expect(line).toContain('match');
+  });
+
+  it('a check after an edit goes before the rows that are waiting', async () => {
+    const dialog = await openSix();
+    fireEvent.change(within(dialog).getAllByRole('textbox', { name: 'JQL' })[5], { target: { value: 'edited' } });
+    await tick(500);
+    // Two are out already, so the edit does not jump the limit.
+    expect(asked()).toEqual(['q1', 'q2']);
+    await land('q1', 1);
+    expect(asked()).toEqual(['q1', 'q2', 'edited']);
+    await land('q2', 1);
+    expect(asked()).toEqual(['q1', 'q2', 'edited', 'q3']);
+  });
+
+  it('a waiting row that is removed sends nothing, and holds no place', async () => {
+    const dialog = await openSix();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove query Query 3' }));
+    await land('q1', 1);
+    await land('q2', 1);
+    expect(asked()).toEqual(['q1', 'q2', 'q4', 'q5']);
+  });
+});
+
 describe('the board sheet — edit, save, delete', () => {
   it('Save POSTs the board as JSON with its id, and the stored query ids on the rows that came from it', async () => {
     await renderSetup();
@@ -759,6 +829,46 @@ describe('the board sheet — edit, save, delete', () => {
     expect(name).toHaveValue('Kept edit');
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: /^Edit board/ })).toBeNull();
+  });
+
+  /* #1141: what was typed while the save was out was in no request, and the sheet closed over it when the save landed. */
+  it('#1141: every field, preset chip, × and the interval are held while a save is out, and a refusal gives them back with the typed values', async () => {
+    let land: (r: Response | Promise<Response>) => void = () => undefined;
+    saveAnswer = () => new Promise<Response>((resolve) => (land = resolve));
+    searchAnswer = () => answer([issue('PAY-9', 'Payouts')]);
+    await renderSetup();
+    const dialog = await openEdit('Alpha board');
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Board name' }), { target: { value: 'Kept edit' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'JQL' }), { target: { value: 'project = PAY' } });
+    // The matches are drawn inside the sheet's body, so an open list is held with the rest.
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Search issues' }), { target: { value: 'pay' } });
+    await screen.findByRole('dialog', { name: 'Matches' });
+    const body = dialog.querySelector('.ui-form-sheet-body') as HTMLElement;
+    const controls = (): HTMLElement[] => Array.from(body.querySelectorAll<HTMLElement>('input, textarea, button, select'));
+    const named = (role: 'button' | 'textbox', name: string | RegExp): HTMLElement => within(body).getByRole(role, { name });
+    const listed = [
+      named('textbox', 'Board name'),
+      named('button', '5m'),
+      named('button', 'Remove PAY-120'),
+      named('textbox', 'Search issues'),
+      named('button', /PAY-9/),
+      named('button', '+ Assigned to me'),
+      named('textbox', 'Query label'),
+      named('textbox', 'JQL'),
+      named('button', 'Remove query Mine')
+    ];
+    for (const control of listed) expect(control).toBeEnabled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(controls()).toEqual(expect.arrayContaining(listed));
+    for (const control of controls()) expect(control).toBeDisabled();
+
+    await act(async () => land(answer({ error: 'settings are not available' }, 503)));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('settings are not available');
+    for (const control of listed) expect(control).toBeEnabled();
+    expect(named('textbox', 'Board name')).toHaveValue('Kept edit');
+    expect(named('textbox', 'JQL')).toHaveValue('project = PAY');
+    expect(named('textbox', 'Search issues')).toHaveValue('pay');
   });
 
   it('Review Focus 2: a 409 keeps the sheet open, every edit intact, the server’s sentence under the footer', async () => {
@@ -2512,6 +2622,33 @@ describe('the Skills card, Run and Review apart', () => {
       expect(editName().value).toBe('Plan the ticket again');
       await userEvent.keyboard('{Escape}');
       expect(within(skillsCard()).queryByRole('textbox', { name: 'Edited skill name' })).toBeNull();
+    });
+
+    /* #1141: the alert row is the card's one, so a refusal left in it after its editor went read as being about the other group, or the other row. */
+    it('#1141: a refused save\'s sentence goes with its editor when the group is switched', async () => {
+      statusAnswer = status({ skills: MIXED });
+      skillsAnswer = () => answer({ error: 'name must be at most 60 characters' }, 400);
+      await renderSetup();
+      await userEvent.click(within(labelIn('Plan the ticket')).getByRole('button', { name: 'Edit Plan the ticket' }));
+      await userEvent.click(within(skillsCard()).getByRole('button', { name: 'Save' }));
+      await within(skillsCard()).findByRole('alert');
+      await showReview();
+      expect(within(skillsCard()).queryByRole('textbox', { name: 'Edited skill name' })).toBeNull();
+      expect(within(skillsCard()).queryByRole('alert')).toBeNull();
+    });
+
+    it('#1141: a refused built-in save\'s sentence goes with its editor when × is pressed on another row', async () => {
+      statusAnswer = status({ skills: MIXED });
+      builtinModelsAnswer = () => answer({ error: 'settings are not available' }, 503);
+      await renderSetup();
+      await userEvent.click(within(skillsCard()).getByRole('button', { name: 'Edit Work it end to end' }));
+      await userEvent.selectOptions(within(skillsCard()).getByRole('combobox', { name: 'Model' }), 'haiku');
+      await userEvent.click(within(skillsCard()).getByRole('button', { name: 'Save' }));
+      await within(skillsCard()).findByRole('alert');
+      await userEvent.click(within(labelIn('Plan the ticket')).getByRole('button', { name: 'Remove Plan the ticket' }));
+      expect(within(skillsCard()).queryByText('Editing Work it end to end')).toBeNull();
+      expect(within(skillsCard()).queryByRole('alert')).toBeNull();
+      expect(within(skillsCard()).getByTestId('jira-skill-delete-s_000000a1')).toBeInTheDocument();
     });
 
     it('Cancel puts the row back and posts nothing', async () => {

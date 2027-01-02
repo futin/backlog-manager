@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { sendGet } from '../lib/http';
 import { parseJiraBoardIssues } from '../lib/jira-api';
+import { newerStamp } from '../lib/newer-stamp';
 import type { JiraBoardIssuesPayload, JiraIssue, SyncInterval } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
 import { BOARD_TRACKER_POLL_MS } from './useBoard';
@@ -21,7 +22,8 @@ import { useMountedRef } from './useMountedRef';
  *
  * Built on `useCoalescedFetch`, so the client poller rule holds: one request of its own in flight, the timer armed by an answer, and a trigger that lands
  * mid-flight (the id changing, `reload`, a tick) folded into ONE follow-up. The task reads the id through a ref, so that follow-up asks for the board the
- * id is NOW, not the one it was when the flight began.
+ * id is NOW, not the one it was when the flight began. A change of id also aborts the flight (#1141): its list would be dropped, and the follow-up waits for
+ * it to settle, so on a slow link the new board read `loading` for the rest of the old board's transfer, up to its 60 s deadline.
  *
  * **State belongs to an id.** The held list is stamped with the id it was read for, and only an answer for the CURRENT id may write: switching boards
  * never shows the old board's cards under the new name, and a late answer for the board the page has left is dropped rather than painted over. While the
@@ -74,30 +76,42 @@ export function useJiraBoard(id: string | null, interval: SyncInterval | null, n
   // The shell status's stamp for this board — see "A newer sweep in the status asks at once" in the header.
   const statusPolledAt = id === null || config.state !== 'ready' ? null : (config.boards.find((b) => b.id === id)?.polledAt ?? null);
 
+  // The read that is out, and the board it asked for. `retired` is set by the id effect below when the page has left that board: such a read writes nothing,
+  // not even if the id has come back by the time it settles, because the follow-up behind it asks for that board afresh.
+  const out = useRef<{ id: string; retired: boolean; abort: AbortController } | null>(null);
+
   // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch, like any other failed read.
   const load = useCallback(async (signal: AbortSignal): Promise<void> => {
     const asked = idRef.current;
     if (asked === null) return;
+    const own = { id: asked, retired: false, abort: new AbortController() };
+    const wanted = (): boolean => mounted.current && !own.retired && idRef.current === asked;
+    const expire = (): void => own.abort.abort(signal.reason);
+    signal.addEventListener('abort', expire, { once: true });
+    out.current = own;
     try {
       const answer = await sendGet<unknown>(
         `/api/jira/boards/${encodeURIComponent(asked)}/issues`,
         (res) => {
-          if (res.status === 404 && mounted.current && idRef.current === asked) reloadStatusRef.current();
+          if (res.status === 404 && wanted()) reloadStatusRef.current();
           if (!res.ok) throw new Error(String(res.status));
           return res.json();
         },
-        signal
+        own.abort.signal
       );
       const parsed = parseJiraBoardIssues(answer);
       if (parsed === null) throw new Error('malformed board response');
-      if (mounted.current && idRef.current === asked) setHeld({ id: asked, ...parsed, error: false, read: true });
+      if (wanted()) setHeld({ id: asked, ...parsed, error: false, read: true });
     } catch {
-      if (mounted.current && idRef.current === asked) {
+      if (wanted()) {
         setHeld((prev) => {
           const same = prev !== null && prev.id === asked;
           return { id: asked, issues: same ? prev.issues : NO_ISSUES, polledAt: same ? prev.polledAt : null, error: true, read: same && prev.read };
         });
       }
+    } finally {
+      signal.removeEventListener('abort', expire);
+      if (out.current === own) out.current = null;
     }
   }, [mounted]);
 
@@ -105,8 +119,13 @@ export function useJiraBoard(id: string | null, interval: SyncInterval | null, n
   const armed = id !== null && ((interval !== null && interval !== 'off') || neverRead);
   const request = useCoalescedFetch(load, { armed, intervalMs: BOARD_TRACKER_POLL_MS });
 
-  // Mount, and a new id: ask at once. A null id asks for nothing.
+  // Mount, and a new id: end the read of a board the page has left, then ask at once. A null id asks for nothing.
   useEffect(() => {
+    const left = out.current;
+    if (left !== null && left.id !== id) {
+      left.retired = true;
+      left.abort.abort();
+    }
     if (id !== null) void request();
   }, [id, request]);
 
@@ -119,13 +138,14 @@ export function useJiraBoard(id: string | null, interval: SyncInterval | null, n
     if (id !== null) void request();
   }, [nudge, id, request]);
 
-  // A newer sweep in the status: ask at once when the status's stamp for the board on screen differs from the stamp of the list held for it. Only once a
+  // A newer sweep in the status: ask at once when the status's stamp for the board on screen is LATER than the stamp of the list held for it. An older one is
+  // the list poll having seen the sweep first, and asking on it read the whole list a second time for nothing (#1141). Only once a
   // list for THIS id is held — before that the id effect's read is already out, and a second trigger would fold into a follow-up nobody needs. The deps
   // are the two strings, not `held`, so a read that comes back with the same stamp (the two caches can only disagree for one poll) asks nothing again.
   const heldId = held?.id ?? null;
   const heldPolledAt = held?.polledAt ?? null;
   useEffect(() => {
-    if (id === null || heldId !== id || statusPolledAt === null || statusPolledAt === heldPolledAt) return;
+    if (id === null || heldId !== id || statusPolledAt === null || !newerStamp(statusPolledAt, heldPolledAt)) return;
     void request();
   }, [id, heldId, heldPolledAt, statusPolledAt, request]);
 

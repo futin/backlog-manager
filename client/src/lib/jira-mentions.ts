@@ -113,10 +113,28 @@ export function failureOfMentions(status: number, body: unknown, fallback: strin
   return { message: errorOf(body, fallback), retryAt: typeof rec.retryAt === 'string' ? rec.retryAt : null, status };
 }
 
+const isMentionsFailure = (e: unknown): e is JiraMentionsFailure =>
+  typeof e === 'object' && e !== null && typeof (e as JiraMentionsFailure).message === 'string' && 'retryAt' in e;
+
+/** What a failed READ of the mentions says. Never for a write (`test/guards/one-home.test.ts`): `mentionsWriteFailure` below is the write's. */
 export const asMentionsFailure = (e: unknown): JiraMentionsFailure =>
-  typeof e === 'object' && e !== null && typeof (e as JiraMentionsFailure).message === 'string' && 'retryAt' in e
-    ? (e as JiraMentionsFailure)
-    : { message: 'Jira unavailable', retryAt: null, status: 0 };
+  isMentionsFailure(e) ? e : { message: 'Jira unavailable', retryAt: null, status: 0 };
+
+/** What a reply that got no answer says. Its own sentence, because pressing Post again over a comment that landed puts a second one on the ticket. */
+export const UNANSWERED_REPLY = 'the server did not answer — the reply may have posted; check the thread before posting again';
+
+/**
+ * What a rejected mentions WRITE means (#1141) — `writeFailure`'s rule (`lib/agents.ts`, #1024) for these routes. `refused` is true only for a 4xx: the
+ * server said no, so nothing changed. After anything else the write may have landed, so the caller reads again.
+ *
+ * A dropped connection, the write's deadline and a 2xx that is no payload all say `unanswered`, the caller's sentence for its own write: it was the board's
+ * server that gave no answer, and the page used to blame Jira for it. A 5xx keeps its message, which is the server's own sentence (`replyUnconfirmed`
+ * included) or, without one, `doubtfulWrite`'s (`postJiraMentions`, `postJiraReply`).
+ */
+export function mentionsWriteFailure(e: unknown, unanswered: string): { failure: JiraMentionsFailure; refused: boolean } {
+  if (!isMentionsFailure(e) || e.status < 400) return { failure: { message: unanswered, retryAt: null, status: 0 }, refused: false };
+  return { failure: e, refused: e.status < 500 };
+}
 
 // ── The page's stored picks (Task 8) ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 

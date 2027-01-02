@@ -299,10 +299,19 @@ export function JiraSkillsGroup() {
     );
   }
 
+  /**
+   * Close the open editor without a save, and the alert row with it: the row may hold that editor's refusal, and with the editor gone it would speak about
+   * nothing on screen (#1141: the segment switch and × closed the editor alone). A LANDED save closes its editor itself; `run` cleared the row as it left.
+   */
+  function closeEditor(): void {
+    setEditing(null);
+    clearError();
+  }
+
   /** Switch segment. An open editor or remove question belongs to a row the other segment does not draw, so both close rather than wait off screen. */
   function show(group: JiraSkillGroup): void {
     setShown(group);
-    setEditing(null);
+    closeEditor();
     setAsking(null);
   }
 
@@ -348,10 +357,7 @@ export function JiraSkillsGroup() {
           busy={busy}
           held={held}
           onSave={(draft) => saveBuiltin(id, draft)}
-          onCancel={() => {
-            setEditing(null);
-            clearError();
-          }}
+          onCancel={closeEditor}
         />
       );
     }
@@ -385,11 +391,7 @@ export function JiraSkillsGroup() {
           busy={busy}
           held={held}
           onSave={(draft) => save(skill, draft)}
-          onCancel={() => {
-            // The alert row may hold this editor's refusal; with the editor gone it would speak about nothing on screen.
-            setEditing(null);
-            clearError();
-          }}
+          onCancel={closeEditor}
         />
       ];
     }
@@ -414,7 +416,7 @@ export function JiraSkillsGroup() {
           disabled={held}
           onClick={() => {
             // One open thing per card: the question replaces any editor, as opening an editor replaces the question.
-            setEditing(null);
+            closeEditor();
             setAsking(skill.id);
           }}
         >

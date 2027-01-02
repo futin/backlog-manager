@@ -4,12 +4,12 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useAction } from '../../hooks/useAction';
 import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
-import { useFetched } from '../../hooks/useFetched';
 import { setJiraDetailTab, useJiraDetailTab, type DetailTab } from '../../hooks/useJiraDetailTab';
+import { useJiraWorktrees } from '../../hooks/useJiraWorktrees';
 import { useNow } from '../../hooks/useNow';
 import { deliveryTargets, targetRowId, ticketDelivery, UNKNOWN_LINE } from '../../lib/delivery';
 import { elapsedSince } from '../../lib/item-age';
-import { fetchJiraWorktrees, postJiraWrite, stopJira, unlinkJira, type JiraIssueWriteBodies } from '../../lib/jira-api';
+import { postJiraWrite, stopJira, unlinkJira, type JiraIssueWriteBodies } from '../../lib/jira-api';
 import { modalTree, type JiraChildrenIndex } from '../../lib/jira-lanes';
 import { ticketWorktrees } from '../../lib/jira-branch-choice';
 import { childSessions } from '../../lib/jira-deck';
@@ -24,7 +24,6 @@ import type {
   JiraIssueAssignRequest,
   JiraIssueDetail,
   JiraIssueTransitionRequest,
-  JiraWorktreesPayload,
   ReviewHalf
 } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
@@ -53,8 +52,9 @@ import { WorktreesFold } from './WorktreesList';
  *   whichever pane is open. It clears when the next write leaves and when the key changes (during render, so the new ticket's first frame is clean).
  * - **No parent read.** The parent link is the FRAME head's crumb now (`JiraCrumbs`, `useParentWalk`), so its read and its failure line live in the frame; the body
  *   only forwards `onOpenParent` to the Agent tab's child-live line, whose `Parent` line is the one other place a walk up is offered.
- * - **The Worktrees read** (`GET /api/jira/worktrees`), keyed on the key and on whether a session is live on it — the moments a tree is made or becomes safe
- *   to remove. Liveness is read here, from the sessions the strip already reads, so a frame cannot hand down a list keyed on a different reading of it.
+ * - **The Worktrees read** (`useJiraWorktrees`), keyed on the ticket, on WHICH sessions are live on it and on whether one is starting, and repeated on that hook's
+ *   clock while one is: the session cuts its tree some time after it goes live (#1141). Liveness is read here, from the sessions the strip already reads, so a
+ *   frame cannot hand down a list keyed on a different reading of it.
  *
  * **Tabs** (spec §1.3) follow the WAI-ARIA tabs pattern: a `role="tablist"` of buttons with `aria-selected`, a roving `tabIndex` (only the selected tab is
  * in the Tab order), arrow keys moving and selecting (Home/End to the ends, wrapping at both), and one `role="tabpanel"` labelled by its tab. The selection is
@@ -140,14 +140,12 @@ export function JiraTicketBody({
   const starting = reserved !== null && reserved.starting ? reserved : null;
   const liveCount = liveLinks.length + (starting !== null ? 1 : 0);
 
-  // The Worktrees read (see the header): keyed on WHETHER a session is live, not on the session object a status poll replaces. The previous answer for the
-  // same key stays drawn while a re-read is out, so the list does not blink on a Stop.
+  // The Worktrees read (see the header): keyed on the live sessions' ids, not on the session objects a poll replaces, so a second session going live is a
+  // change and a poll that hands back the same ones is not. Until the sessions have been read the status' own entry stands in for its link, under the same id.
   const sessionLive = starting !== null || liveLinks.length > 0 || (sessions === null && reserved !== null);
-  const trees = useFetched((signal) => fetchJiraWorktrees(signal), [issue.key, sessionLive]);
-  const keptTrees = useRef<{ key: string; payload: JiraWorktreesPayload } | null>(null);
-  if (trees.status === 'ok' && trees.value !== null) keptTrees.current = { key: issue.key, payload: trees.value };
-  else if (trees.status === 'failed') keptTrees.current = null;
-  const ticketTrees = keptTrees.current === null || keptTrees.current.key !== issue.key ? [] : ticketWorktrees(issue.key, keptTrees.current.payload);
+  const liveIds = (sessions === null ? [reserved?.sessionId ?? ''] : liveLinks.map((l) => l.sessionId)).sort().join(',');
+  const trees = useJiraWorktrees({ on: true, key: `${liveIds} ${starting !== null}`, live: sessionLive, subject: issue.key });
+  const ticketTrees = trees === null ? [] : ticketWorktrees(issue.key, trees);
 
   // The Children tree, built once because the Children slot draws it and the Agent slot's empty shape says which of its rows a session is live on.
   const tree = detail === null || detail.children.length === 0 ? null : modalTree(detail.key, detail.children, childrenOf);

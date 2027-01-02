@@ -493,6 +493,32 @@ describe('the Sessions page', () => {
     expect(go).toHaveBeenCalledWith('board');
   });
 
+  /*
+    #1141: the empty title is a claim about the whole board ("No sessions on Alpha board in the last 7 days"), and a Repository or Run filter that leaves no row
+    does not make it true: in both cases below the board has a live session, in the other repository or under the other run. The option itself is offered because
+    an ended row outside the window still carries it.
+  */
+  it.each([
+    ['Repository', { repo: 'ledger' }],
+    ['Run', { run: 'branch' }]
+  ] as const)('a %s filter that leaves no row reads `No sessions match`, not the board\'s empty title, while another row is live', async (_filter, set) => {
+    links = [
+      link({ key: 'PAY-131', id: 'live1', state: 'working', startedAt: hoursAgo(2), repo: '/home/ada/pay' }),
+      link({ key: 'PAY-120', id: 'old1', state: 'ended', how: 'branch', startedAt: daysAgo(11), endedAt: daysAgo(10), repo: '/home/ada/ledger' })
+    ];
+    await renderList();
+    await waitFor(() => expect(rowTags()).toEqual(['PAY-131:working']));
+    act(() => setJiraListFilters(set));
+    expect(rowTags()).toEqual([]);
+    expect(screen.getByText('No sessions match')).toBeInTheDocument();
+    expect(screen.queryByText(/^No sessions on /)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Go to the board' })).toBeNull();
+
+    // The same page with the filter off: the live row is back, so the filter alone emptied it.
+    act(() => setJiraListFilters({ repo: null, run: null }));
+    expect(rowTags()).toEqual(['PAY-131:working']);
+  });
+
   /* #1025: the server answers 503 here on purpose, because "no sessions" would send a person to start a second Run beside a live one. */
   describe('sessions nobody has read yet', () => {
     async function renderUnread(error: string | null): Promise<void> {

@@ -14,12 +14,15 @@ import {
   mentionRows,
   mentionsBand,
   mentionsCheckGate,
+  mentionsWriteFailure,
   readJiraMentions,
   replyMarkdown,
   replyTo,
   type JiraMentionsFailure
 } from '../../client/src/lib/jira-mentions';
-import { fetchJiraMentions, postJiraMentions, postJiraReply } from '../../client/src/lib/jira-api';
+import { fetchJiraMentions, postJiraMentions, postJiraReply, sweepJiraMentions } from '../../client/src/lib/jira-api';
+import { doubtfulWrite } from '../../client/src/lib/http';
+import { JIRA_NO_ANSWER } from '../../client/src/lib/jira-config';
 import { renderMarkdown } from '../../client/src/lib/markdown';
 import { adfToMarkdown, replyDoc } from '../../server/src/jira/adf';
 import { JIRA_MENTIONS_ISSUE_CAP, type JiraMentionDraft, type JiraMentionReplySession, type JiraMention, type JiraMentionIssue, type JiraMentionsConfigured } from '../../shared/types';
@@ -282,6 +285,40 @@ describe('the reply draft shape and derivations', () => {
 
   it('replyTo is null for an author without an id, whom the server posts no mention of (#881)', () => {
     expect(replyTo(issue('SUP-1', [{ ...mention('9', MIN), author: { accountId: '', name: 'Someone' } }]))).toBeNull();
+  });
+});
+
+describe('mentionsWriteFailure (#1141)', () => {
+  const until = ago(-5 * MIN);
+  const fail = (message: string, status: number, retryAt: string | null = null): JiraMentionsFailure => ({ message, status, retryAt });
+  it.each<[string, unknown, JiraMentionsFailure, boolean]>([
+    ['a dropped connection', new TypeError('Failed to fetch'), fail('lost', 0), false],
+    ['a malformed 200', fail('malformed response', 0), fail('lost', 0), false],
+    ['a 400', fail('nope', 400), fail('nope', 400), true],
+    ['a 429 with its wait', fail('wait', 429, until), fail('wait', 429, until), true],
+    ['a 503 with a sentence and its wait', fail('Jira asked to wait', 503, until), fail('Jira asked to wait', 503, until), false],
+    ['a bare 500', fail(doubtfulWrite(500), 500), fail(doubtfulWrite(500), 500), false]
+  ])('%s', (_name, e, failure, refused) => {
+    expect(mentionsWriteFailure(e, 'lost')).toEqual({ failure, refused });
+  });
+});
+
+describe('a mentions write that failed with no sentence (#1141)', () => {
+  const answer = (status: number) =>
+    void (global.fetch = jest.fn(() => Promise.resolve({ ok: false, status, json: () => Promise.reject(new Error('html')) } as Response)) as unknown as typeof fetch);
+
+  it('a 5xx says the change may be saved, a 4xx stays the status', async () => {
+    answer(500);
+    await expect(postJiraMentions('restore', { key: 'SUP-1' })).rejects.toMatchObject({ message: doubtfulWrite(500), status: 500 });
+    await expect(postJiraReply('SUP-1', 'x')).rejects.toMatchObject({ message: doubtfulWrite(500), status: 500 });
+    answer(404);
+    await expect(postJiraMentions('restore', { key: 'SUP-1' })).rejects.toMatchObject({ message: 'Jira answered 404', status: 404 });
+    await expect(postJiraReply('SUP-1', 'x')).rejects.toMatchObject({ message: 'Jira answered 404', status: 404 });
+  });
+
+  it('the chip’s sweep blames the server that did not answer, not Jira', async () => {
+    global.fetch = jest.fn(() => Promise.reject(new TypeError('Failed to fetch'))) as unknown as typeof fetch;
+    await expect(sweepJiraMentions()).resolves.toEqual({ ok: false, failure: { message: JIRA_NO_ANSWER, retryAt: null, status: 0 } });
   });
 });
 

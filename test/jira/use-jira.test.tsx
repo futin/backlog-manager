@@ -486,6 +486,66 @@ describe('useJiraBoard', () => {
     expect(screen.getByTestId('b')).toHaveTextContent('B_2-1|stamp|false|false');
   });
 
+  // #1141: the new board used to wait for the old board's answer, up to its 60 s deadline, for a list nobody would draw.
+  it('a board switch aborts the old board’s read and asks for the new one without waiting for it', async () => {
+    boardFetch.mockImplementationOnce(hungUntilAborted);
+    const { rerender } = render(<BoardProbe id="b_1" interval="1m" />);
+    await flush();
+    rerender(<BoardProbe id="b_2" interval="1m" />);
+    await flush();
+    expect((boardFetch.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(true);
+    expect(boardFetch.mock.calls.map(([url]) => url)).toEqual([boardUrl('b_1'), boardUrl('b_2')]);
+    await flush();
+    expect(screen.getByTestId('b')).toHaveTextContent('B_2-1|stamp|false|false');
+  });
+
+  it('a board that is picked again before its aborted read has settled shows no error and is read afresh', async () => {
+    boardFetch.mockImplementationOnce(hungUntilAborted);
+    const { rerender } = render(<BoardProbe id="b_1" interval="1m" />);
+    await flush();
+    const again = deferred();
+    boardFetch.mockImplementation(() => again.promise);
+    // Two commits and no turn between them, so the aborted read settles only after b_1 is the id again.
+    rerender(<BoardProbe id="b_2" interval="1m" />);
+    rerender(<BoardProbe id="b_1" interval="1m" />);
+    await flush();
+    expect(screen.getByTestId('b')).toHaveTextContent('empty|null|true|false');
+    await act(async () => {
+      again.resolve(await answer(listFor('b_1')));
+    });
+    await flush();
+    expect(screen.getByTestId('b')).toHaveTextContent('B_1-1|stamp|false|false');
+  });
+
+  it('a null id aborts the read that is out and asks for nothing', async () => {
+    boardFetch.mockImplementationOnce(hungUntilAborted);
+    const { rerender } = render(<BoardProbe id="b_1" interval="1m" />);
+    await flush();
+    rerender(<BoardProbe id={null} interval={null} />);
+    await flush();
+    expect((boardFetch.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(true);
+    expect(boardFetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('b')).toHaveTextContent('empty|null|false|false');
+  });
+
+  it.each([
+    ['older than', 60_000, 1],
+    ['the same as', 2_000, 1],
+    ['newer than', 1_000, 2]
+  ])('a status stamp %s the list’s (%i ms ago) leaves %i read(s) (#1141)', async (_name, agoMs, reads) => {
+    const listStamp = new Date(Date.now() - 2_000).toISOString();
+    boardFetch.mockImplementation(() => answer({ issues: [issue('B_1-1')], polledAt: listStamp }));
+    const data = status([board({ id: 'b_1', polledAt: new Date(Date.now() - agoMs).toISOString() })]);
+    render(
+      <JiraContext.Provider value={{ data, loading: false, error: false, reload: () => {} }}>
+        <BoardProbe id="b_1" interval="1m" />
+      </JiraContext.Provider>
+    );
+    await flush();
+    await flush();
+    expect(boardFetch).toHaveBeenCalledTimes(reads);
+  });
+
   it('reload() fetches at once whatever the interval', async () => {
     render(<BoardProbe id="b_1" interval="off" />);
     await flush();

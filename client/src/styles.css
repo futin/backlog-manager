@@ -2387,6 +2387,9 @@ button.rail-count { cursor: pointer }
 
 /* The board sheet's sections. The body is `FormSheet`'s scrolling column; each section is a block of it with the mock's 15/500 heading over a 13 px why-line
    (§8.1's row-name and hint sizes, so the sheet reads in the Setup page's register). */
+/* The one `<fieldset>` around them, there only to disable every field while a write is out (#1141): the browser's frame, margins and content-sized minimum width
+   are reset, and the gap is the one `.ui-form-sheet-body` put between the sections while they were its own children. */
+.jira-sheet-fields { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; border: 0; padding: 0 }
 .jira-sheet-sec { display: flex; flex-direction: column; gap: 8px; min-width: 0 }
 .jira-sheet-sec + .jira-sheet-sec { border-top: 1px solid var(--hairline); padding-top: 12px }
 .jira-sheet-sec-title { margin: 0; font-size: 15px; font-weight: 500; color: var(--ink) }

@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { JIRA_BOARD_KEY, pickBoard } from '../lib/jira-boards';
 import { laneBoard, type JiraLanes } from '../lib/jira-lanes';
 import { withMoves, type JiraMove } from '../lib/jira-moves';
+import { newerStamp } from '../lib/newer-stamp';
 import type { JiraBoardStatus, JiraIssue } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
 import { useJiraBoard, type JiraBoardState } from './useJiraBoard';
@@ -59,12 +60,6 @@ export function usePickedJiraBoard(nudge: number, moves: ReadonlyMap<string, Jir
   const lanes = useMemo(() => laneBoard(issues), [issues]);
   const loaded = !list.loading && !(list.error && list.issues.length === 0);
   const shown: JiraBoardStatus | null =
-    board !== null && list.polledAt !== null && newer(list.polledAt, board.polledAt) ? { ...board, polledAt: list.polledAt } : board;
+    board !== null && list.polledAt !== null && newerStamp(list.polledAt, board.polledAt) ? { ...board, polledAt: list.polledAt } : board;
   return { boards, board, unreadable, pending, pick: setStored, list, raw: polled.issues, lanes, loaded, shown };
-}
-
-/** Whether stamp `a` is strictly later than `b` (an unparseable or absent `b` loses). */
-function newer(a: string, b: string | null): boolean {
-  const tb = b === null ? NaN : Date.parse(b);
-  return Number.isNaN(tb) || Date.parse(a) > tb;
 }

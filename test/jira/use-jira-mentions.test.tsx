@@ -9,7 +9,9 @@ import { JIRA_STATUS_FLOOR_MS } from '../../client/src/hooks/useJira';
 import { JIRA_MENTIONS_DISMISS_MAX, JIRA_MENTIONS_POLL_MS } from '../../shared/types';
 import { JIRA_REPLY_REREAD_MS, useJiraMentions } from '../../client/src/hooks/useJiraMentions';
 import { TRACKER_FETCH_SLACK_MS } from '../../client/src/hooks/useTrackers';
-import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
+import { doubtfulWrite, POLL_FETCH_TIMEOUT_MS, UNANSWERED_WRITE } from '../../client/src/lib/http';
+import { JIRA_NO_ANSWER } from '../../client/src/lib/jira-config';
+import { UNANSWERED_REPLY } from '../../client/src/lib/jira-mentions';
 import type { JiraMentionIssue, JiraMentionsPayload, JiraStatusPayload } from '../../shared/types';
 
 /** `useJiraMentions` on the server's clock: one timer at polledAt + the poll + slack, floored; focus refetch; newest read wins; no timer unconfigured. */
@@ -72,6 +74,7 @@ async function advance(ms: number): Promise<void> {
   });
   await flush();
 }
+const posts = (): [string, { body: string }][] => fetchMock.mock.calls.filter(([, init]) => init?.method !== undefined);
 const calls = (): number => fetchMock.mock.calls.filter(([u, init]) => u === '/api/jira/mentions' && init?.method === undefined).length;
 
 beforeEach(() => {
@@ -328,14 +331,16 @@ describe('useJiraMentions', () => {
       const d = deferred();
       fetchMock.mockImplementation(() => d.promise);
       let first!: Promise<unknown>;
+      let second!: Promise<unknown>;
       await act(async () => {
         first = last.dismiss('PAY-1', ids(51));
-        await last.dismiss('PAY-1', ids(51));
+        second = last.dismiss('PAY-1', ids(51));
       });
       expect(bodies()).toHaveLength(1);
       await act(async () => {
         d.resolve((await res(payload())) as unknown as Response);
         await first;
+        await second;
       });
       expect(bodies()).toHaveLength(2);
     });
@@ -384,24 +389,246 @@ describe('useJiraMentions', () => {
     await flush();
     const d = deferred();
     fetchMock.mockImplementation(() => d.promise);
-    let first!: Promise<unknown>;
-    let second: unknown;
+    let both!: Promise<unknown[]>;
     await act(async () => {
-      first = last.dismiss('PAY-1', ['10']);
-      second = await last.dismiss('PAY-1', ['10']);
+      both = Promise.all([last.dismiss('PAY-1', ['10']), last.dismiss('PAY-1', ['10'])]);
     });
-    expect(second).toEqual({ ok: true });
-    const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method !== undefined).length;
-    expect(posts()).toBe(1);
+    expect(posts()).toHaveLength(1);
     await act(async () => {
-      d.resolve(await res(payload()) as unknown as Response);
-      await first;
+      d.resolve(await res(payload()));
+      expect(await both).toEqual([{ ok: true }, { ok: true }]);
     });
+    expect(posts()).toHaveLength(1);
     fetchMock.mockImplementation(() => res(payload()));
     await act(async () => {
       await last.dismiss('PAY-1', ['10']);
     });
-    expect(posts()).toBe(2);
+    expect(posts()).toHaveLength(2);
+    const r = deferred();
+    fetchMock.mockImplementation(() => r.promise);
+    await act(async () => {
+      both = Promise.all([last.restore('PAY-1'), last.restore('PAY-1')]);
+    });
+    await act(async () => {
+      r.resolve(await res(payload()));
+      expect(await both).toEqual([{ ok: true }, { ok: true }]);
+    });
+    expect(posts()).toHaveLength(3);
+  });
+
+  describe('the writes of one ticket, one at a time (#1141)', () => {
+    /** Answers each POST by hand, in the order they went out; every GET answers at once. */
+    function held(): ReturnType<typeof deferred>[] {
+      const out: ReturnType<typeof deferred>[] = [];
+      fetchMock.mockImplementation((_u: string, init?: RequestInit) => {
+        if (init?.method === undefined) return res(payload());
+        const d = deferred();
+        out.push(d);
+        return d.promise;
+      });
+      return out;
+    }
+    async function settle(d: ReturnType<typeof deferred>, body: unknown, status = 200): Promise<void> {
+      await act(async () => {
+        d.resolve(await res(body, status));
+      });
+      await flush();
+    }
+    const sent = (): unknown[] => posts().map(([u, init]) => [(u as string).replace('/api/jira/mentions/', ''), JSON.parse(init.body).commentIds ?? null]);
+
+    it('a second dismiss of the same ids joins the first: one POST, and both resolve its refusal', async () => {
+      render(tree());
+      await flush();
+      const out = held();
+      let both!: Promise<unknown[]>;
+      await act(async () => {
+        both = Promise.all([last.dismiss('PAY-1', ['10', '11']), last.dismiss('PAY-1', ['11'])]);
+      });
+      await settle(out[0], { error: 'nope' }, 400);
+      expect(await both).toEqual([
+        { ok: false, message: 'nope' },
+        { ok: false, message: 'nope' }
+      ]);
+      expect(posts()).toHaveLength(1);
+    });
+
+    it.each([
+      ['landed', 200],
+      ['was refused', 400]
+    ])('a dismiss pressed while a discard is out is sent once the discard %s, and resolves with its own outcome', async (_name, status) => {
+      render(tree());
+      await flush();
+      const out = held();
+      let discard!: Promise<unknown>;
+      let dismiss!: Promise<unknown>;
+      await act(async () => {
+        discard = last.discardDraft('PAY-1');
+        dismiss = last.dismiss('PAY-1', ['10']);
+      });
+      expect(sent()).toEqual([['draft/discard', null]]);
+      await settle(out[0], status === 200 ? payload() : { error: 'no draft' }, status);
+      expect(await discard).toEqual(status === 200 ? { ok: true } : { ok: false, message: 'no draft' });
+      expect(sent()).toEqual([['draft/discard', null], ['dismiss', ['10']]]);
+      await settle(out[1], { error: 'not an open mention' }, 400);
+      expect(await dismiss).toEqual({ ok: false, message: 'not an open mention' });
+      expect(posts()).toHaveLength(2);
+    });
+
+    it.each([
+      ['landed', 200, ['11']],
+      ['was refused', 400, ['10', '11']]
+    ])('a dismiss with an id more than the one out waits, and after that one %s (%i) sends %j', async (_name, status, ids) => {
+      render(tree());
+      await flush();
+      const out = held();
+      await act(async () => {
+        void last.dismiss('PAY-1', ['10']);
+        void last.dismiss('PAY-1', ['10', '11']);
+      });
+      expect(sent()).toEqual([['dismiss', ['10']]]);
+      await settle(out[0], status === 200 ? payload() : { error: 'nope' }, status);
+      expect(sent()).toEqual([['dismiss', ['10']], ['dismiss', ids]]);
+      await settle(out[1], payload());
+    });
+
+    it('a dismiss whose ids have all landed by its turn sends nothing and is ok; one behind a restore sends them again', async () => {
+      render(tree());
+      await flush();
+      const out = held();
+      let third!: Promise<unknown>;
+      await act(async () => {
+        void last.dismiss('PAY-1', ['10']);
+        void last.dismiss('PAY-1', ['11']);
+        third = last.dismiss('PAY-1', ['10']);
+      });
+      await settle(out[0], payload());
+      await settle(out[1], payload());
+      expect(await third).toEqual({ ok: true });
+      expect(sent()).toEqual([['dismiss', ['10']], ['dismiss', ['11']]]);
+      await act(async () => {
+        void last.dismiss('PAY-1', ['10']);
+        void last.restore('PAY-1');
+        void last.dismiss('PAY-1', ['10']);
+      });
+      for (const n of [2, 3, 4]) await settle(out[n], payload());
+      expect(sent().slice(2)).toEqual([['dismiss', ['10']], ['restore', null], ['dismiss', ['10']]]);
+    });
+
+    it('two tickets never wait for each other', async () => {
+      render(tree());
+      await flush();
+      const out = held();
+      await act(async () => {
+        void last.dismiss('PAY-1', ['10']);
+        void last.dismiss('PAY-2', ['20']);
+      });
+      expect(sent()).toEqual([['dismiss', ['10']], ['dismiss', ['20']]]);
+      for (const d of out) await settle(d, payload());
+    });
+  });
+
+  describe('a write nobody can vouch for (#1141)', () => {
+    /** Each POST fails `fail`'s way; each GET answers with a name the probe shows. */
+    function answering(fail: () => Promise<Response>): void {
+      fetchMock.mockImplementation((_u: string, init?: RequestInit) => (init?.method === undefined ? res(payload({ me: 'Reread' })) : fail()));
+    }
+    const dropped = (): Promise<Response> => Promise.reject(new TypeError('Failed to fetch'));
+
+    it('a dropped dismiss says the change may be saved, reads again once, and keeps saying it until the read after that one', async () => {
+      render(tree());
+      await flush();
+      answering(dropped);
+      let outcome: unknown;
+      await act(async () => {
+        outcome = await last.dismiss('PAY-1', ['10']);
+      });
+      await flush();
+      expect(outcome).toEqual({ ok: false, message: UNANSWERED_WRITE });
+      expect(calls()).toBe(2);
+      expect(statusReload).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('p')).toHaveTextContent('ok:Reread');
+      expect(last.error?.message).toBe(UNANSWERED_WRITE);
+      await advance(170_000 + TRACKER_FETCH_SLACK_MS);
+      expect(calls()).toBe(3);
+      expect(last.error).toBeNull();
+      expect(posts()).toHaveLength(1);
+    });
+
+    it('keeps the sentence when the re-read fails too, and drops it on the next good read', async () => {
+      render(tree());
+      await flush();
+      fetchMock.mockImplementation(dropped);
+      await act(async () => {
+        await last.restore('PAY-1');
+      });
+      await flush();
+      expect(calls()).toBe(2);
+      expect(last.error?.message).toBe(UNANSWERED_WRITE);
+      answering(dropped);
+      await advance(JIRA_STATUS_FLOOR_MS);
+      expect(calls()).toBe(3);
+      expect(last.error).toBeNull();
+    });
+
+    it.each([
+      ['a bare 500', () => res(null, 500), doubtfulWrite(500), 2],
+      ['a 502 with the server’s sentence', () => res({ error: 'the store is down' }, 502), 'the store is down', 2],
+      ['a 200 that is not a payload', () => res({ nope: true }), UNANSWERED_WRITE, 2],
+      ['a 400', () => res({ error: 'nope' }, 400), 'nope', 1]
+    ])('%s', async (_name, fail, message, reads) => {
+      render(tree());
+      await flush();
+      answering(fail);
+      let outcome: unknown;
+      await act(async () => {
+        outcome = await last.discardDraft('PAY-1');
+      });
+      await flush();
+      expect(outcome).toEqual({ ok: false, message });
+      expect(last.error?.message).toBe(message);
+      expect(calls()).toBe(reads);
+      expect(statusReload).toHaveBeenCalledTimes(reads - 1);
+    });
+
+    it('a refusal or a landed write after it replaces the sentence for good', async () => {
+      render(tree());
+      await flush();
+      const get = deferred();
+      fetchMock.mockImplementation((_u: string, init?: RequestInit) => (init?.method === undefined ? get.promise : dropped()));
+      await act(async () => {
+        await last.dismiss('PAY-1', ['10']);
+      });
+      fetchMock.mockImplementation(() => res(payload({ me: 'landed' })));
+      await act(async () => {
+        await last.dismiss('PAY-1', ['10']);
+      });
+      expect(last.error).toBeNull();
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await flush();
+      expect(last.error).toBeNull();
+    });
+
+    it('an unanswered reply says the reply may have posted, and an unanswered sweep says only that no answer came', async () => {
+      render(tree());
+      await flush();
+      answering(dropped);
+      let outcome: unknown;
+      await act(async () => {
+        outcome = await last.postReply('PAY-1', 'Thanks');
+      });
+      await flush();
+      expect(outcome).toEqual({ ok: false, message: UNANSWERED_REPLY });
+      expect(UNANSWERED_REPLY).toBe('the server did not answer — the reply may have posted; check the thread before posting again');
+      expect(calls()).toBe(2);
+      await act(async () => {
+        await last.sweep();
+      });
+      await flush();
+      expect(last.error?.message).toBe(JIRA_NO_ANSWER);
+      expect(calls()).toBe(3);
+    });
   });
 
   it('dismiss and restore resolve their own outcome — ok, or the refusal sentence — so a caller over the band can say it; they never reject', async () => {

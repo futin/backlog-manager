@@ -130,7 +130,9 @@ export function JiraSessionList({
   const saveError = payload?.saveError ?? null;
   // What FilterBar's badge counts: the popover's own four, never the chip (it has its own control) and never the search.
   const nonDefaults = [filters.repo !== null, filters.run !== null, filters.window !== DEFAULT_LIST_WINDOW, filters.allTickets].filter(Boolean).length;
-  const plain = filters.chip === 'all' && search.trim() === '';
+  // Nothing the empty title leaves unsaid is narrowing the page. The title is a claim about the board ("No sessions on <board> in the last 7 days"), and it names
+  // the window and All tickets itself, so those two stay out of this; a Repository or a Run filter it does not name, so the page says `No sessions match` (#1141).
+  const plain = filters.chip === 'all' && filters.repo === null && filters.run === null && search.trim() === '';
   return (
     <section className="jira-list" aria-label="Sessions">
       <div className="jira-list-bar">

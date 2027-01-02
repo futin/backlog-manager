@@ -14,6 +14,7 @@ import { JiraSessionsContext } from '../../client/src/hooks/JiraSessionsContext'
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { setJiraDetailTab } from '../../client/src/hooks/useJiraDetailTab';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
+import { JIRA_WORKTREES_POLL_MS } from '../../client/src/hooks/useJiraWorktrees';
 import { formatCreated } from '../../client/src/lib/item-age';
 import { pollAge } from '../../client/src/lib/tracker';
 import type { JiraChildrenIndex } from '../../client/src/lib/jira-lanes';
@@ -703,7 +704,8 @@ describe('JiraDetail — the session fact (Jira phase 5)', () => {
       mount({ status: { live: { 'PAY-131': { ...SESSION()['PAY-131'], startedAt: new Date(Date.now() - 59 * 60_000).toISOString() } } } });
       await screen.findByText('not');
       expect(fact('Session')).toHaveTextContent('jira PAY-131 · pay · 59m');
-      act(() => {
+      // Async, because the minute also runs the worktrees poll of a live session, whose answer has to land inside this `act`.
+      await act(async () => {
         jest.advanceTimersByTime(60_000);
       });
       expect(fact('Session')).toHaveTextContent('jira PAY-131 · pay · 1h');
@@ -1754,6 +1756,106 @@ describe('JiraDetail — Worktrees (Jira repo/branch)', () => {
     mount();
     await userEvent.click(within(await section()).getByRole('button', { name: /^Remove/ }));
     expect(await within(await section()).findByText("git -C '/Users/ada/pay' worktree remove '/Users/ada/pay/.worktrees/PAY-131-refund'")).toBeInTheDocument();
+  });
+
+  /*
+    #1141: a Run's session cuts its own tree some time AFTER it goes live, so the read its start triggers lands before the tree exists, and the fold never drew it
+    until the session ended. The trees are read again on a clock while a session is live, and at once when another one goes live.
+  */
+  describe('while a session is live', () => {
+    const NONE = { worktrees: [], unavailable: [] };
+    const fold = (): HTMLElement | null => document.querySelector('.jira-wt-fold');
+    const tick = (ms: number): Promise<void> => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+    /** The dialog over one sessions answer — `mount`'s tree, as an element, so a rerender keeps the body mounted. */
+    const frame = (sessions: JiraSessionsPayload, issue: JiraIssue = CARD) => (
+      <SettingsProvider>
+        <JiraContext.Provider value={{ data: status(), loading: false, error: false, reload }}>
+          <JiraSessionsContext.Provider value={{ data: sessions, error: null, reload: reloadSessions }}>
+            <JiraDetail issue={issue} childrenOf={null} onOpenIssue={onOpenIssue} back={null} onBack={onBack} onWrote={onWrote} onRun={onRun} onClose={() => {}} />
+          </JiraSessionsContext.Provider>
+        </JiraContext.Provider>
+      </SettingsProvider>
+    );
+    async function open(sessions: JiraSessionsPayload) {
+      reload = jest.fn();
+      reloadSessions = jest.fn(() => Promise.resolve());
+      onOpenIssue = jest.fn();
+      onBack = jest.fn();
+      onWrote = jest.fn();
+      onRun = jest.fn();
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      const view = render(frame(sessions), { wrapper: NoGitlab });
+      await tick(0);
+      return view;
+    }
+    afterEach(() => jest.useRealTimers());
+
+    it('reads the trees again after JIRA_WORKTREES_POLL_MS, so the tree the session cut for itself gets its fold', async () => {
+      worktrees = () => json(NONE);
+      await open(payload(link()));
+      expect(worktreeCalls()).toBe(1);
+      expect(fold()).toBeNull();
+
+      worktrees = () => json({ worktrees: [PAY_TREE], unavailable: [] });
+      await tick(JIRA_WORKTREES_POLL_MS - 1);
+      expect(worktreeCalls()).toBe(1);
+      await tick(1);
+      expect(worktreeCalls()).toBe(2);
+      expect(fold()).not.toBeNull();
+    });
+
+    it('reads at once when a second session goes live, and not when a poll hands back the same ones', async () => {
+      const view = await open(payload(link()));
+      expect(worktreeCalls()).toBe(1);
+      view.rerender(frame(payload(link())));
+      await tick(0);
+      expect(worktreeCalls()).toBe(1);
+      view.rerender(frame(payload(link(), link({ sessionId: 's2' }))));
+      await tick(0);
+      expect(worktreeCalls()).toBe(2);
+    });
+
+    it('with no session live, reads once however long the clock runs', async () => {
+      await open(payload());
+      await tick(JIRA_WORKTREES_POLL_MS * 5);
+      expect(worktreeCalls()).toBe(1);
+    });
+
+    it('stops reading when the session ends, after the one read its end asks for', async () => {
+      const view = await open(payload(link()));
+      view.rerender(frame(payload()));
+      await tick(0);
+      expect(worktreeCalls()).toBe(2);
+      await tick(JIRA_WORKTREES_POLL_MS * 5);
+      expect(worktreeCalls()).toBe(2);
+    });
+
+    it('a failed re-read keeps the fold, and the next one is still asked', async () => {
+      worktrees = () => json({ worktrees: [PAY_TREE], unavailable: [] });
+      await open(payload(link()));
+      expect(fold()).not.toBeNull();
+      worktrees = () => json({ error: 'git down' }, { status: 502 });
+      await tick(JIRA_WORKTREES_POLL_MS);
+      expect(worktreeCalls()).toBe(2);
+      expect(fold()).not.toBeNull();
+      await tick(JIRA_WORKTREES_POLL_MS);
+      expect(worktreeCalls()).toBe(3);
+    });
+
+    it('a walk to another ticket draws nothing from the answer read for the last one', async () => {
+      const both = { worktrees: [PAY_TREE, { ...PAY_TREE, branch: 'PAY-140-api', path: '/Users/ada/pay/.worktrees/PAY-140-api' }], unavailable: [] };
+      worktrees = () => json(both);
+      const view = await open(payload());
+      expect(fold()).not.toBeNull();
+      const slow = held();
+      worktrees = () => slow.promise;
+      view.rerender(frame(payload(), kid('PAY-140', 'Partial refund API', 'new')));
+      await tick(0);
+      expect(worktreeCalls()).toBe(2);
+      expect(fold()).toBeNull();
+      await act(async () => slow.release(await json(both)));
+      expect(fold()).not.toBeNull();
+    });
   });
 
   it('disables Remove, titled with the key, while a session is live on it, and enables it again when the session goes', async () => {

@@ -521,6 +521,51 @@ describe('one home per copied behaviour (#658)', () => {
 });
 
 /**
+ * #1141: two Jira reads whose callers each got one thing wrong. Read from source, comments stripped, as the rules above.
+ *
+ * - `fetchJiraWorktrees` was called by three components through `useFetched`, which has no clock, so the tree a Run cut for itself after it went live was drawn
+ *   by none of them. `useJiraWorktrees` owns when the trees are read, and it is the one caller.
+ * - `asMentionsFailure` words a READ's failure ("Jira unavailable"). Over a write it blames Jira and leaves out that the write may have landed: a write's failure
+ *   goes through `mentionsWriteFailure`. So it may be called where it is defined and once in `useJiraMentions`, for the GET.
+ */
+describe('one caller for the worktrees read and for the mentions read failure (#1141)', () => {
+  const WORKTREES_HOME = 'client/src/hooks/useJiraWorktrees.ts';
+  const MENTIONS_LIB = 'client/src/lib/jira-mentions.ts';
+  const MENTIONS_HOOK = 'client/src/hooks/useJiraMentions.ts';
+
+  /** How often each file calls `fn`, its own `function fn(` line left out. A bare reference handed over (`load(fn)`) counts too: it is a call made elsewhere. */
+  function uses(fn: string, files: readonly { name: string; src: string }[]): Record<string, number> {
+    const pattern = new RegExp(`(?<!function )\\b${fn}\\b`, 'g');
+    return Object.fromEntries(
+      files.flatMap(({ name, src }) => {
+        const code = stripComments(src).replace(/^import [\s\S]*?;$/gm, '');
+        const n = code.match(pattern)?.length ?? 0;
+        return n === 0 ? [] : [[name, n]];
+      })
+    );
+  }
+  const client = (): { name: string; src: string }[] => sourceFiles(CLIENT).map((file) => ({ name: rel(file), src: readFileSync(file, 'utf8') }));
+
+  it('fetchJiraWorktrees is called by hooks/useJiraWorktrees.ts only', () => {
+    expect(uses('fetchJiraWorktrees', client())).toEqual({ [WORKTREES_HOME]: 1 });
+  });
+
+  it('asMentionsFailure is called for the mentions GET only; a write goes through mentionsWriteFailure', () => {
+    const elsewhere = client().filter((f) => f.name !== MENTIONS_LIB);
+    expect(uses('asMentionsFailure', elsewhere)).toEqual({ [MENTIONS_HOOK]: 1 });
+  });
+
+  it('the rule counts a call and a handed-over reference, and passes an import, the definition and a comment', () => {
+    const planted = [
+      { name: 'a.ts', src: "import { fetchJiraWorktrees } from './x';\nuseFetched((signal) => fetchJiraWorktrees(signal), []);" },
+      { name: 'b.ts', src: "import {\n  fetchJiraWorktrees\n} from './x';\nuseFetched(fetchJiraWorktrees, []);" },
+      { name: 'c.ts', src: 'export async function fetchJiraWorktrees(): Promise<void> {}\n// fetchJiraWorktrees(signal) was called here' }
+    ];
+    expect(uses('fetchJiraWorktrees', planted)).toEqual({ 'a.ts': 1, 'b.ts': 1 });
+  });
+});
+
+/**
  * #880: a form sheet closed while its save was in flight took the typed draft with it, so the refusal landed on nothing. `FormSheet` holds itself open while
  * `busy`, but only for a composer that passes it. The rule here makes that a decision: every `FormSheet` passes `busy`, or is listed with its reason. Read
  * from source because a sheet that forgets renders exactly like one that does not until a save is refused.

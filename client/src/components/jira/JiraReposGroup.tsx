@@ -2,17 +2,18 @@ import { useId, useRef, useState } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
+import { useJiraWorktrees } from '../../hooks/useJiraWorktrees';
 import { useAction } from '../../hooks/useAction';
 import { useFetched } from '../../hooks/useFetched';
 import { useLastReadConfig } from '../../hooks/useLastReadConfig';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { displayPath, repoWorktrees, treeLiveKey } from '../../lib/jira-branch-choice';
-import { fetchJiraRefs, fetchJiraWorktrees, saveJiraRepos, saveRepoDefaults } from '../../lib/jira-api';
+import { fetchJiraRefs, saveJiraRepos, saveRepoDefaults } from '../../lib/jira-api';
 import { unmappedProjects } from '../../lib/jira-boards';
 import type { JiraFacts } from '../../lib/jira-config';
 import { liveTicketKeys } from '../../lib/jira-sessions';
 import { defaultBaseProblem, patternProblem } from '../../../../shared/jira-branch';
-import type { JiraRepoDefaults, JiraStatusPayload, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
+import type { JiraRepoDefaults, JiraStatusPayload, JiraWorktree } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { Pill } from '../ui/Pill';
 import { Select } from '../ui/Select';
@@ -50,9 +51,10 @@ const SCOPE = "this machine · which local checkouts a Jira project's tickets ar
  * **A path's worktrees** (M7, the repo/branch final review; DESIGN.md §8.9.3): under the same first row, every tree the path has open beside its own checkout
  * (`repoWorktrees`), ticket or not, as the issue modal's `WorktreeRow` — branch, `~` path, a `Remove` that copies the command. The card and the modal find a
  * tree by the key its branch carries, so a Continue on `develop` or `hotfix/login` makes a tree neither ever shows; this is the one place it is still seen
- * and still removable. `GET /api/jira/worktrees` is read once on mount and again only when the set of mapped paths or of live keys changes (the moments a
- * tree can appear), never on a status reload; the last answer is kept while a re-read is out, so a mapping write does not blank every list for a frame. A
- * failed read draws no list anywhere, as on the card: the defaults row above already says when a path cannot be read. A row is disabled while a live key's
+ * and still removable. The trees are read through `useJiraWorktrees`: on mount, when the set of mapped paths or of live keys changes, and on that hook's clock
+ * while a key is live, since a session cuts its tree some time after it goes live (#1141); never on a status reload. The last answer is kept while a re-read is
+ * out and after one that failed, so a mapping write does not blank every list for a frame. A first read that fails draws no list anywhere, as on the card: the
+ * defaults row above already says when a path cannot be read. A row is disabled while a live key's
  * session is on it (`treeLiveKey`), which only a key-carrying branch can show — a key-less tree's `Remove` keeps the title that says so. The live keys are
  * `liveTicketKeys`': the shell's sessions, so one found on a branch or linked by hand holds its tree here as it does on the ticket page (#881).
  *
@@ -109,11 +111,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
 
   const distinctPaths = [...new Set(mapped.flatMap((m) => m.paths))].sort().join('\n');
   const liveKeys = liveTicketKeys(sessions, data?.live ?? {});
-  const trees = useFetched(stored === null ? null : (signal) => fetchJiraWorktrees(signal), [distinctPaths, liveKeys.join(',')]);
-  const keptTrees = useRef<JiraWorktreesPayload | null>(null);
-  if (trees.status === 'ok' && trees.value !== null) keptTrees.current = trees.value;
-  else if (trees.status === 'failed') keptTrees.current = null;
-  const kept = keptTrees.current;
+  const trees = useJiraWorktrees({ on: stored !== null, key: `${distinctPaths}\n${liveKeys.join(',')}`, live: liveKeys.length > 0 });
 
   /**
    * POST the project's whole new list. `onLanded` runs when the server stored it and the card is still mounted; the hold is recorded in the same batch of
@@ -185,7 +183,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
               onRemove={() => {
                 if (!held) write(key, paths.filter((q) => q !== p));
               }}
-              own={first ? { trees: kept === null ? [] : repoWorktrees(p, kept), liveKeys, stored: config.repoDefaults?.[p], onSave: saveDefaults } : null}
+              own={first ? { trees: trees === null ? [] : repoWorktrees(p, trees), liveKeys, stored: config.repoDefaults?.[p], onSave: saveDefaults } : null}
             />
           );
         })

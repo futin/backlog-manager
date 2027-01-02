@@ -10,6 +10,7 @@ import JiraView from '../../client/src/components/jira/JiraView';
 import { JiraSessionsProvider } from '../../client/src/hooks/JiraSessionsContext';
 import { JiraProvider } from '../../client/src/hooks/JiraContext';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
+import { JIRA_WORKTREES_POLL_MS } from '../../client/src/hooks/useJiraWorktrees';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { resetJiraBoardSweeps } from '../../client/src/hooks/useJiraBoardSweeps';
 import { getJiraTicket, setJiraTicketKey, syncJiraTicket } from '../../client/src/hooks/useJiraTicketKey';
@@ -175,7 +176,7 @@ function status(over: Partial<JiraStatusPayload> = {}): JiraStatusPayload {
 let statusAnswer: JiraStatusPayload;
 let lists: Record<string, JiraIssue[]>;
 let requested: string[];
-/* `GET /api/jira/worktrees` — what the board reads once on mount and again when the set of live keys changes. */
+/* `GET /api/jira/worktrees` — what the board reads on mount, when the set of live keys changes, and on a clock while a key is live. */
 let worktreesAnswer: () => Promise<Response>;
 /* `GET /api/jira/statuses?board=<id>` — the board's workflow catalogue for the Status chips, per board id. */
 let statusesAnswer: (board: string) => Promise<Response>;
@@ -1982,8 +1983,9 @@ describe('Run ▾ on the card, and the deck card for a live key', () => {
   });
 });
 
-/* Worktree chips (Jira repo/branch, spec §5.5; DESIGN.md §8.9.1): the board asks `/api/jira/worktrees` once on mount, and again only when the SET of live keys
-   changes — never on a timer, never because a render handed it a new object — and a failed read draws no chip and no error. */
+/* Worktree chips (Jira repo/branch, spec §5.5; DESIGN.md §8.9.1): the board asks `/api/jira/worktrees` once on mount, again when the SET of live keys
+   changes, and every `JIRA_WORKTREES_POLL_MS` while one is live (#1141) — never because a render handed it a new object — and a failed read draws no chip and
+   no error. */
 describe('worktree chips on the card', () => {
   const tree = (branch: string | null, over: Partial<{ repo: string; path: string; main: boolean }> = {}) => ({
     repo: '/home/ada/pay',
@@ -2063,6 +2065,34 @@ describe('worktree chips on the card', () => {
       window.dispatchEvent(new Event('focus'));
     });
     await waitFor(() => expect(worktreeReads()).toBe(3));
+  });
+
+  /* #1141: the read a Start triggers lands before the session has cut its tree, so its chip waited for the next change of live keys. */
+  it('draws the chip of a tree cut while its key stays live, after JIRA_WORKTREES_POLL_MS', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      await renderBoard({ live: live('PAY-131') });
+      await act(async () => void (await jest.advanceTimersByTimeAsync(0)));
+      expect(worktreeReads()).toBe(1);
+      expect(chipOf('Refund partial captures')).toBeNull();
+      worktreesAnswer = () => ok({ worktrees: [tree('PAY-131-refund-partial')], unavailable: [] });
+      await act(async () => void (await jest.advanceTimersByTimeAsync(JIRA_WORKTREES_POLL_MS)));
+      expect(worktreeReads()).toBe(2);
+      expect(chipOf('Refund partial captures')).toHaveTextContent('PAY-131-refund-partial');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('with no key live, asks once however long the clock runs', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      await renderBoard();
+      await act(async () => void (await jest.advanceTimersByTimeAsync(JIRA_WORKTREES_POLL_MS * 4)));
+      expect(worktreeReads()).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('a failed read draws no chip and no error', async () => {
