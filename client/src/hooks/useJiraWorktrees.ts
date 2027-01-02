@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { fetchJiraWorktrees } from '../lib/jira-api';
 import { useCoalescedFetch } from './useCoalescedFetch';
@@ -24,7 +24,9 @@ export const JIRA_WORKTREES_POLL_MS = 30_000;
  * - `on: false` is "not yet": no read and no timer. Turning it on reads.
  * - `key` is what the caller wants a fresh answer for: which sessions are live, which paths are mapped.
  * - `subject` is whose answer it is, for a caller that swaps what it shows in place, as the ticket does on a walk. An answer asked for under another subject
- *   is never returned, so the swapped-in ticket draws nothing until its own read lands.
+ *   is never returned, so the swapped-in ticket draws nothing until its own read lands. That is why a new subject also aborts the read that is out: the next one
+ *   waits for it to settle, which on a stalled link is the whole 60 s deadline, for an answer nobody would draw. A new `key` aborts nothing, since the answer
+ *   on its way is still this subject's, and the follow-up behind it is what asks again.
  *
  * **What is held.** The last answer stays through a re-read and after a failed one: a chip that blinked off on every tick, or on one slow `git`, would say a tree
  * had gone. A first read that fails leaves `null`, which every caller draws as no trees, without a word: Setup's rows are where a path's health is said.
@@ -42,21 +44,32 @@ export function useJiraWorktrees({
 }): JiraWorktreesPayload | null {
   const [held, setHeld] = useState<{ subject: string; payload: JiraWorktreesPayload } | null>(null);
   const mounted = useMountedRef();
+  // The read that is out, and the subject it was asked for: what the effect below ends when the subject has changed.
+  const out = useRef<{ subject: string; abort: AbortController } | null>(null);
 
   const read = useCoalescedFetch(
     async (signal) => {
+      const own = { subject, abort: new AbortController() };
+      // The poller's deadline ends the request too, as if `signal` had been handed on itself.
+      const expire = (): void => own.abort.abort(signal.reason);
+      signal.addEventListener('abort', expire, { once: true });
+      out.current = own;
       try {
         // `subject` is this closure's, the one on screen when the read went out, which is the one its answer may be drawn for.
-        const payload = await fetchJiraWorktrees(signal);
+        const payload = await fetchJiraWorktrees(own.abort.signal);
         if (mounted.current) setHeld({ subject, payload });
       } catch {
-        // Silent, and what is held stays: see the header.
+        // Silent, and what is held stays: see the header. A read ended for a new subject lands here too.
+      } finally {
+        signal.removeEventListener('abort', expire);
+        if (out.current === own) out.current = null;
       }
     },
     { armed: on && live, intervalMs: JIRA_WORKTREES_POLL_MS }
   );
 
   useEffect(() => {
+    if (out.current !== null && out.current.subject !== subject) out.current.abort.abort();
     if (on) void read();
   }, [on, key, subject, read]);
 

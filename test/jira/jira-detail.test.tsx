@@ -1856,6 +1856,24 @@ describe('JiraDetail — Worktrees (Jira repo/branch)', () => {
       await act(async () => slow.release(await json(both)));
       expect(fold()).not.toBeNull();
     });
+
+    it('a walk made while the last ticket’s read is still out aborts it and asks for the new ticket at once', async () => {
+      // As a real `fetch` on a stalled link: no answer, and a rejection only once its own signal aborts.
+      const treesCall = (n: number): RequestInit | undefined => calls.filter((c) => c.url === '/api/jira/worktrees')[n].init;
+      worktrees = () =>
+        new Promise<Response>((_, reject) => {
+          const signal = treesCall(0)?.signal;
+          signal?.addEventListener('abort', () => reject(signal.reason));
+        });
+      const view = await open(payload());
+      expect(worktreeCalls()).toBe(1);
+      worktrees = () => json({ worktrees: [{ ...PAY_TREE, branch: 'PAY-140-api', path: '/Users/ada/pay/.worktrees/PAY-140-api' }], unavailable: [] });
+      view.rerender(frame(payload(), kid('PAY-140', 'Partial refund API', 'new')));
+      await tick(0);
+      expect(treesCall(0)?.signal?.aborted).toBe(true);
+      expect(worktreeCalls()).toBe(2);
+      expect(fold()).not.toBeNull();
+    });
   });
 
   it('disables Remove, titled with the key, while a session is live on it, and enables it again when the session goes', async () => {
