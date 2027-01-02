@@ -40,8 +40,8 @@ import { Select } from '../ui/Select';
  * field shows as its placeholder — `defaultBoardUrl` of the URL typed so far, and the name — so what the form promises is what the file gets. Models and
  * efforts are checkboxes; every box ticked is sent as NO list (home: `null`, which clears it), because absent means "the whole list" on the server and a stored
  * full list would silently stop following `MODELS` the day it grows. None ticked disables Save with the reason — the server would refuse an empty list, and a
- * button that can only fail is the silent no-op this page avoids. A new entry whose name already exists is held here too: the server treats a same-name POST
- * as an UPDATE (that is how Save on an edit works), so without the hold `Add dashboard` would overwrite a row in silence.
+ * button that can only fail is the silent no-op this page avoids. A new entry whose name already exists is held here too, which saves a round trip: the server
+ * refuses it in the same words (an edit names the row it replaces, an add never does), and that refusal is what covers a list this page read too long ago.
  * A name, URL or machine name the server would refuse holds Save as well (#824, #884), with the server's sentence in the footer: `dashboardNameProblem`,
  * `dashboardUrlProblem` and `dashboardHostProblem` are the functions `validateEntry` itself calls, asked in its order. All judge the trimmed value, the one
  * sent, and none is asked about a blank field: a blank Name or Dashboard URL is `needs a Name and a Dashboard URL`, a blank Board URL means the default one,
@@ -214,8 +214,7 @@ function RemoteSheet({
   const [efforts, setEfforts] = useState(ticked(initial?.efforts ?? [], EFFORTS));
 
   const trimmed = name.trim();
-  // A NEW entry that repeats an existing name would be an UPDATE of it on the server (the same-name POST is how Save on an edit works), so it is held here;
-  // a case-only clash with another entry the server refuses itself, with its own sentence, and that sentence is shown.
+  // A NEW entry that repeats an existing name is held here with the server's own sentence; a case-only clash is left to the server, whose sentence is shown.
   const clash = initial === null && taken.some((n) => n === trimmed);
   const machine = host.trim();
   const dashboard = url.trim();

@@ -894,6 +894,66 @@ describe('refusals before any dashboard call', () => {
   });
 });
 
+/* #1142: the confirm names one session, and the claim can move between the board's last read and the click. `ifSession` is the session the person agreed to let
+   go of, so a claim somebody else holds by now is left alone, and its session with it. */
+describe('a request that names the session it is about', () => {
+  const A = 'aaaaaaaa-1111-4222-8333-444444444444';
+  const named = (ifSession: unknown) => abort({ project: trackerPath, id: '#31', ifSession });
+
+  it('refuses when the claim has moved to another session, stopping and releasing nothing', async () => {
+    await seedDispatched();
+
+    const res = await named(A).expect(409);
+
+    expect(res.body).toEqual({ error: '#31 is now held by session sess-1, not aaaaaaaa — look again before releasing it' });
+    expect(dashCalls).toEqual([]);
+    expect(commentPatches()).toEqual([]);
+    expect(claimIn(100)?.released).toBeUndefined();
+  });
+
+  it('shortens both ids, and refuses a STALE claim of another session before its probe', async () => {
+    await seed({ session: 'bbbbbbbb-1111-4222-8333-444444444444', heartbeat: new Date(Date.now() - CLAIM_STALE_MS - 1_000).toISOString() });
+
+    const res = await named(A).expect(409);
+
+    expect(res.body).toEqual({ error: '#31 is now held by session bbbbbbbb, not aaaaaaaa — look again before releasing it' });
+    expect(dashCalls).toEqual([]);
+    expect(claimIn(100)?.released).toBeUndefined();
+  });
+
+  it('goes on as without it when the named session still holds the claim', async () => {
+    await seedDispatched();
+
+    const res = await named('sess-1').expect(201);
+
+    expect(res.body).toEqual({ id: '#31', released: true, stopped: true });
+    expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
+  });
+
+  it('says of a claim a run holds what it always said, whoever it names', async () => {
+    await seed({
+      session: 'B',
+      run: { runId: 'run-1', startedAt: '2026-09-24T10:00:00Z', mergeMode: 'merge', questionMode: 'decide', maxItems: null, base: 'main' }
+    });
+    expect((await named(A).expect(409)).body.error).toMatch(/is held by orchestrator run run-1/);
+  });
+
+  it('says of a claim that is gone that nothing is claimed', async () => {
+    await seed({ session: 'B', released: { at: new Date().toISOString(), reason: 'stopped', by: 'B' } });
+    expect((await named(A).expect(409)).body.error).toBe('#31 is not claimed');
+  });
+
+  it.each([[7], [''], ['  '], [null]])('refuses ifSession %j as a 400, asking nobody', async (ifSession) => {
+    await seedDispatched();
+
+    const res = await named(ifSession).expect(400);
+
+    expect(res.body).toEqual({ error: 'ifSession must be a non-empty string' });
+    expect(dashCalls).toEqual([]);
+    expect(claimIn(100)?.released).toBeUndefined();
+  });
+});
+
 /* The authority an abort carries is decided server-side and must never be reachable from a request body: `release` rebuilds its request field by field,
    so a caller that sends the field is still a stranger to somebody else's live claim. */
 /**

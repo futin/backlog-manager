@@ -12,10 +12,10 @@ function pageHidden(): boolean {
  * request in flight, every trigger that lands during it folded into one follow-up — plus, when `armed`, the timer chain that re-asks `intervalMs` after
  * each answer settles. See that module's header for why the chain is armed by an answer rather than by the clock.
  *
- * `armed` is each caller's OWN condition for "there is something moving worth polling" (a live run, a syncing tracker, a watched sweeper) or, for
- * `useAgents`, "the last read failed" (#864). Flipping it false clears the pending timer on that render; a request already in flight
- * may still land and set state, but nothing re-arms after it. Leaving it out is a hook with no clock at all (`useOrchestratorArchive`): mount and focus only,
- * with the in-flight coalescing and nothing else.
+ * `armed` is each caller's OWN condition for "there is something moving worth polling" (a live run, a syncing tracker, a watched sweeper) or "a read failed":
+ * the first one for most hooks (`withFirstReadRetry`, `useRefreshing.ts`), any one for `useAgents` (#864). Flipping it false clears the pending timer on that
+ * render; a request already in flight may still land and set state, but nothing re-arms after it. Leaving it out is a hook with no clock at all: the in-flight
+ * coalescing and nothing else.
  *
  * The hook that calls this owns what a settled request DOES — its state, and its `useMountedRef` guard on that state. What this owns is only WHEN the
  * next request may start. Unmount clears the timer and drops a queued follow-up; the request already in the air finishes into the caller's guard.
@@ -37,8 +37,9 @@ export function useCoalescedFetch<T>(task: PollTask<T>, opts: { armed?: boolean;
 }
 
 /**
- * `useCoalescedFetch` for the two callers that need more of the poller than its `trigger`: `useRefreshing.ts`, whose focus refetch joins the read the same
- * return to the tab has already started (#1026), and `useWholeSetting`, which retries a lost read on focus and retires one on a save (`supersede`, #1024).
+ * `useCoalescedFetch` for the callers that need more of the poller than its `trigger`: `useRefreshing.ts`, whose focus refetch joins the read the same
+ * return to the tab has already started (#1026), `useWholeSetting`, which retries a lost read on focus and retires one on a save (`supersede`, #1024), and
+ * `useDashboards`, whose write's answer retires the reads asked before it.
  * Everything else takes `useCoalescedFetch`, so no explicit refresh can reach for `focus` by mistake.
  */
 export function useCoalescedPoll<T>(

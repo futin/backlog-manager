@@ -13,7 +13,7 @@ import { pickProject, pickStatus } from '../helpers/filter-bar';
 import { BOARD_TRACKER_POLL_MS } from '../../client/src/hooks/useBoard';
 import { SLOW_CLOCK_MS } from '../../client/src/hooks/useNow';
 import { TRACKER_POLL_MS } from '../../shared/types';
-import type { AgentsStatus, BacklogItem, DashboardsView, ItemHold, ItemsIndex, OrchestratorRunsPayload, ProjectSummary, RunQueueItem, RunStage } from '../../shared/types';
+import type { AgentsStatus, BacklogItem, DashboardsView, ItemHold, ItemsIndex, OrchestratorRunsPayload, ProjectSummary, RunQueueItem, RunStage, TicksPayload } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
 import { settle } from '../helpers/settle';
 
@@ -129,6 +129,12 @@ const AGENTS_STATUS: AgentsStatus = {
   projectPaths: [FILES_PATH, TRACKER_PATH]
 };
 
+/** A ticks answer with no project in it. The board reads `/api/ticks` too, and a body it cannot use is a failed first read, which is asked again (#1142). */
+const TICKS: TicksPayload = {
+  config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, source: 'default' },
+  projects: []
+};
+
 /** One remote, `linux_secondary`, whose claims carry the host `linux2`. */
 const DASHBOARDS: DashboardsView = {
   source: 'file',
@@ -176,7 +182,9 @@ function stubFetch(items: BacklogItem[], summaries: ProjectSummary[], runs: Orch
             ? summaries
             : url.includes('/api/dashboards')
               ? DASHBOARDS
-              : ({ items, errors: [] } as ItemsIndex);
+              : url.includes('/api/ticks')
+                ? TICKS
+                : ({ items, errors: [] } as ItemsIndex);
     return Promise.resolve({ ok: true, json: () => Promise.resolve(payload) } as Response);
   }) as jest.Mock;
 }

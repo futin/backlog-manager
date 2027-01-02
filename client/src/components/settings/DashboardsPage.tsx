@@ -6,6 +6,7 @@ import { useAgents } from '../../hooks/useAgents';
 import { useDashboards } from '../../hooks/useDashboards';
 import { useMachines } from '../../hooks/useMachines';
 import { useMountedRef } from '../../hooks/useMountedRef';
+import { writeFailure } from '../../lib/agents';
 import { deleteEntry, HOME_MACHINE, machineIds, pickSelected, saveEntry, saveHome, saveSuggestion, setEntryEnabled, statusFor } from '../../lib/dashboards';
 import { dispatchDotTone } from '../../../../shared/agent';
 import { DASHBOARD_MAX_REMOTES, type DashboardsView } from '../../../../shared/types';
@@ -72,10 +73,14 @@ import { SuggestCard } from './SuggestCard';
  * sheet, `list` under the detail head, `suggest` in the Suggest card — and changes nothing locally. One write is in flight at a time — the guard is a ref
  * and `busy` is the rendering, both `useAction`'s (bug-19, #822), so a double click cannot send an add twice.
  *
+ * **Only a 4xx is a refusal** (`writeFailure`, #1024, #1142). After a 5xx, a dropped connection or an answer that is no view, the write may have landed, so
+ * the view is read again and `busy` holds until that read settles: the sentence then stands over what the server really has. When that read shows that the
+ * machine being edited is gone under its old name, its sheet closes and the sentence moves under the detail head.
+ *
  * **The threshold's commit-on-blur and its re-seed after a refusal** are the field's own (`ui/NumberField.tsx`); `SuggestCard.tsx`'s header says so.
  *
- * The view is read as the card read it — `useDashboards` once on mount, deliberately no focus trigger, plus each write's answer — so another tab's edit
- * shows on the next reload.
+ * The view is read as the card read it — `useDashboards` on mount, again on a clock only while it has nothing to draw or a write is in doubt, deliberately no
+ * focus trigger, plus each write's answer — so another tab's edit shows on the next reload.
  */
 
 type Scope = 'form' | 'list' | 'suggest';
@@ -83,12 +88,9 @@ type Editing = { kind: 'home' } | { kind: 'new' } | { kind: 'edit'; name: string
 type Remote = DashboardsView['dashboards'][number];
 
 export function DashboardsPage() {
-  const { view: loaded, error } = useDashboards();
+  const { view, error, install, reread } = useDashboards();
   const { status } = useAgents();
   const { machines, reload: reloadMachines } = useMachines();
-  // A write answers the whole fresh view; the hook reads once on mount, so the latest answer simply outranks it.
-  const [written, setWritten] = useState<DashboardsView | null>(null);
-  const view = written ?? loaded;
   const mounted = useMountedRef();
   // `useAction`'s guard and `busy` (#822); the refusal goes to `notice` rather than its error slot, because each write names where its sentence shows.
   const { busy, run } = useAction();
@@ -125,26 +127,35 @@ export function DashboardsPage() {
   const locked = busy;
 
   /**
-   * One write at a time. `landed` runs when the server stored it and the page is still mounted; the sentence for a refusal goes where `scope` says.
+   * One write at a time. `landed` runs when the server stored it and the page is still mounted; the sentence for a failure goes where `scope` says.
+   * The second read after a doubtful write is part of the action, so `busy` covers it and the sentence comes with the fresh view.
    * A write while one is out sends nothing, leaves the notice on screen as it is and answers `false`; one that started answers `true`.
    */
   function write(scope: Scope, send: () => Promise<DashboardsView>, on: { landed?: () => void } = {}): boolean {
     return run(
-      () => {
+      async () => {
         setNotice(null);
-        return send();
+        try {
+          return await send();
+        } catch (e) {
+          if (mounted.current && !writeFailure(e).refused) {
+            void reloadMachines();
+            await reread();
+          }
+          throw e;
+        }
       },
       {
         onSuccess: (fresh) => {
           if (mounted.current) {
-            setWritten(fresh);
+            install(fresh);
             on.landed?.();
           }
           // A write can add, rename or remove a machine, so health and usage are asked again now rather than at the next minute.
           void reloadMachines();
         },
         onError: (e) => {
-          if (mounted.current) setNotice({ scope, message: e instanceof Error ? e.message : 'the dashboards were not saved' });
+          if (mounted.current) setNotice({ scope, message: writeFailure(e).message });
           return true;
         }
       }
@@ -152,6 +163,8 @@ export function DashboardsPage() {
   }
 
   const remotes = new Map(view.dashboards.map((d) => [d.name, d]));
+  // The machine being edited is no longer listed under that name. Cleared, not only hidden, so its sheet cannot come back over a later view that has the name.
+  if (editing?.kind === 'edit' && !remotes.has(editing.name)) setEditing(null);
   const ids = machineIds(view);
   const selected = pickSelected(ids, wanted);
   const isOff = (id: string): boolean => remotes.get(id)?.enabled === false;
@@ -192,8 +205,8 @@ export function DashboardsPage() {
   const choose = (id: string): void => {
     setWanted(id);
     setAsking(null);
-    // A refused move or remove is about the machine it was sent for; it does not follow the selection to another one.
-    setNotice((n) => (n?.scope === 'list' ? null : n));
+    // A failed move, remove or edit is about the machine it was sent for; it does not follow the selection to another one.
+    setNotice((n) => (n?.scope === 'suggest' ? n : null));
   };
 
   // `inForm` draws the sentence as a bare line under the sheet's buttons, where a padded row would sit oddly in a footer.
@@ -309,7 +322,8 @@ export function DashboardsPage() {
           agents={status}
           status={answerFor(selected)}
           controls={controlsFor(selected, current.label)}
-          notice={noticeFor('list')}
+          // A `form` sentence whose sheet has closed would otherwise be lost (the header's rule on a 5xx).
+          notice={noticeFor('list') || (editing === null && noticeFor('form'))}
         />
       </div>
 

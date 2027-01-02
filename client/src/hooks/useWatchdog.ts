@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import { fetchWatchdog, updateWatchdogConfig } from '../lib/agents';
-import { useRefreshingPoll } from './useRefreshing';
+import { useRefreshingPoll, withFirstReadRetry } from './useRefreshing';
 import { patchEdit, useSettingSave, type SaveError } from './useSettingSave';
 import { useMountedRef } from './useMountedRef';
 import type { WatchdogConfig, WatchdogStatus } from '../../../shared/types';
@@ -78,8 +78,8 @@ export type WatchdogSaveError = SaveError & { field: keyof WatchdogConfig | null
  * Settings, after the monitor took its State row and Activity feed away,
  * renders four knobs and nothing else — a poll there redraws identical
  * output forever — so it passes `live: false`. The monitor takes the
- * default. `live: false` skips the poll and NOTHING else: the mount
- * fetch, the focus refetch, `save()` and the error posture below are
+ * default. `live: false` skips the poll and NOTHING else: the retry of a
+ * failed first read (`withFirstReadRetry`, #1142), the mount fetch, the focus refetch, `save()` and the error posture below are
  * deliberately identical under both settings, because those are how a
  * Settings group learns the sweeper's config changed on another device, and
  * that has nothing to do with whether anything on screen ticks.
@@ -168,11 +168,14 @@ export function useWatchdog(opts: { live?: boolean } = {}): {
   // focus. A read already in flight when the phase flips still lands; the timer it arms is the one the next render re-arms.
   //
   // `live` sits in the call rather than wrapping the hook, so a caller that ever flips the flag gets the timer armed or cleared on that render like any
-  // other input. `live: false` still means NO timer at either period.
-  const { trigger: reload, supersede } = useRefreshingPoll(load, {
-    armed: live,
-    intervalMs: held?.phase === 'armed' ? WATCHDOG_POLL_MS : WATCHDOG_IDLE_POLL_MS
-  });
+  // other input. `live: false` still means no timer at either period once a status has been read; before that, a failed read is asked again (#1142).
+  const { trigger: reload, supersede } = useRefreshingPoll(
+    load,
+    withFirstReadRetry(held === null && error !== null, {
+      armed: live,
+      intervalMs: held?.phase === 'armed' ? WATCHDOG_POLL_MS : WATCHDOG_IDLE_POLL_MS
+    })
+  );
 
   const install = (fresh: WatchdogStatus): void => {
     setHeld(fresh);

@@ -263,10 +263,11 @@ export class DashboardsService {
   }
 
   /**
-   * Upsert. An entry whose exact name exists is updated in place; `replaces` names the existing entry a rename takes over (same position, and its id in `order`
-   * becomes the new name). A name that matches an existing entry in another case — or, on a rename, a DIFFERENT entry in any case — is a 400: names are machine
-   * ids and, uppercased, token env vars, so two that differ only in case would share a token and be indistinguishable on the wire. An update or a rename
-   * holds `deleteEntry`'s rule (#420) for the old name: every other raw row of it, in any case, leaves the file with the kept row (#588).
+   * One route for an add and an edit, told apart by `replaces`: with it, the entry of that name is replaced in place (on a rename too, and its id in `order`
+   * becomes the new name); without it, the entry is new. A name another entry holds, in any case, is a 400 either way: names are machine ids and, uppercased,
+   * token env vars, so two that differ only in case would share a token and be indistinguishable on the wire. An add under a taken name was stored as an update
+   * until #1142, so a page with a stale list overwrote the entry a second device had just added. An edit holds `deleteEntry`'s rule (#420) for the old name:
+   * every other raw row of it, in any case, leaves the file with the kept row (#588).
    *
    * A rename also moves what this server remembers of launches sent there (#1027): both maps name the machine by its id, and a record left under the old one
    * made Stop & release answer "no longer configured" for a dashboard that still is. After the write and only then — a refused or failed save renamed nothing —
@@ -295,8 +296,8 @@ export class DashboardsService {
     const { account: _text, accountId: _id, enabled: _enabled, ...bare } = valid;
     await this.repo.update((cur, raw) => {
       const list = cur.dashboards;
-      const target = typeof replaces === 'string' ? replaces : valid.name;
-      const at = list.findIndex((d) => d.name === target);
+      // -1 is an add: it takes over no row, so the clash test below sees every name.
+      const at = typeof replaces === 'string' ? list.findIndex((d) => d.name === replaces) : -1;
       // Absent keeps the pick of the row this save replaces — and only a real pick: a text `account` with no `accountId` beside it was never one.
       const kept = pick === undefined && local && at >= 0 && list[at].accountId !== undefined ? { id: list[at].accountId, name: list[at].account } : null;
       const chosen = pick ?? kept;
@@ -308,7 +309,7 @@ export class DashboardsService {
           ? { ...switched, accountId: chosen.id, ...(chosen.name ? { account: chosen.name } : {}) }
           : switched;
       if (typeof replaces === 'string' && at < 0) throw new HttpException({ error: `no dashboard named "${replaces}"` }, 404);
-      // The clash test skips the entry being replaced or updated: `Pro` → `PRO` is that entry changing case, not a second one.
+      // The clash test skips the entry being replaced: `Pro` → `PRO` is that entry changing case, not a second one.
       if (list.some((d, i) => i !== at && d.name.toLowerCase() === entry.name.toLowerCase())) throw bad(`a dashboard named "${entry.name}" already exists`);
       if (at < 0 && list.length >= DASHBOARD_MAX_REMOTES) throw bad(`at most ${DASHBOARD_MAX_REMOTES} dashboards`);
       const dashboards = at < 0 ? [...list, entry] : list.map((d, i) => (i === at ? entry : d));
@@ -317,8 +318,8 @@ export class DashboardsService {
       // names left where they were (#349). An update or a rename also drops every OTHER raw row of the old name in any case, valid or not — #420's delete
       // rule, by `deleteEntry`'s own predicate. A duplicate the kept row shadowed was hidden only by that row, so renaming `Box` → `Cox` over
       // `[Box, box]` and leaving `box` behind let the next read draw both (#588).
-      const rawAt = at < 0 ? -1 : keptRowAt(raw, target);
-      const lower = target.toLowerCase();
+      const rawAt = typeof replaces === 'string' ? keptRowAt(raw, replaces) : -1;
+      const lower = typeof replaces === 'string' ? replaces.toLowerCase() : null;
       const rows =
         rawAt < 0
           ? [...rawRows(raw), entry]

@@ -177,12 +177,12 @@ export class GroomGroupsService {
   }
 
   /**
-   * `POST /api/items/abort`'s own ladder for one item of the group, or `null` when the session let go of it in the meantime, which that ladder refuses as "not
-   * claimed". Every other refusal is the caller's to hear.
+   * `POST /api/items/abort`'s own ladder for one item of the group, for this session alone, or `null` when the session let go of it in the meantime. That
+   * ladder refuses it then, as "not claimed" or as held by another session (#1142). Every other refusal is the caller's to hear.
    */
   private async abort(group: StoredGroom, sessionId: string, id: string): Promise<{ stopped: boolean } | null> {
     try {
-      return await this.aborts.abort(group.project, id);
+      return await this.aborts.abort(group.project, id, sessionId);
     } catch (e) {
       if (await this.holds(group.project, id, sessionId).catch(() => true)) throw e;
       return null;

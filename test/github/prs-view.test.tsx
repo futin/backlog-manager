@@ -263,17 +263,19 @@ async function mount(props: { onOpenSettings?: () => void } = {}) {
   const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
   // The shell's PR read is enabled by a registered GitHub project, so the page is mounted under a trackers answer that holds one.
   const trackers = { data: { platforms: [], projects: [{ source: 'github' }] } as never, loading: false, error: false, reload: reloadTrackers, saveInterval: () => Promise.resolve(), refusals: {} };
-  const view = render(
+  const tree = (page: boolean) => (
     <TrackersContext.Provider value={trackers}>
       <OrchestratorRunsProvider>
         <PullRequestsProvider>
-          <PullRequestsView {...props} />
+          {page && <PullRequestsView {...props} />}
         </PullRequestsProvider>
       </OrchestratorRunsProvider>
     </TrackersContext.Provider>
   );
+  const view = render(tree(true));
   await flush();
-  return { user, ...view };
+  // `leave` is a switch to another page: the shell's providers, and the PR list they hold, stay.
+  return { user, leave: () => view.rerender(tree(false)), ...view };
 }
 
 const row = (key: string): HTMLElement => screen.getByTestId(`pr-row-${key}`);
@@ -1434,6 +1436,28 @@ describe('PullRequestsView — auto-merge and update branch', () => {
     } finally {
       errors.mockRestore();
     }
+  });
+
+  // #1142: the answer used to arm the 30 s timer on a page whose unmount had already cleared them all, and the shell's list was read for nobody.
+  it('arms no timer when the 202 lands after the page is gone', async () => {
+    const { leave } = await mount();
+    let land: (v: Response) => void = () => {};
+    const ok = global.fetch;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === '/api/prs/update-branch' ? new Promise<Response>((r) => (land = r)) : ok(input, init)
+    ) as unknown as typeof fetch;
+    await clickAndSettle(action('futin/y#12', 'Update'));
+    leave();
+    await act(async () => {
+      land({ ok: true, status: 202, json: () => Promise.resolve({ ok: true, outcome: 'update-requested', pr: null, reread: false }) } as Response);
+      await drain();
+    });
+    const before = reads;
+    await act(async () => {
+      jest.advanceTimersByTime(UPDATING_MS);
+      await drain();
+    });
+    expect(reads).toBe(before);
   });
 
   it('clears updating… after 30 s on the same SHA, with one extra read at that moment', async () => {

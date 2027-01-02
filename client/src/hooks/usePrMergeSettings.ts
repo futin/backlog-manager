@@ -2,13 +2,13 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { fetchPrMerge, updatePrMergeConfig } from '../lib/pr-merge';
 import { useMountedRef } from './useMountedRef';
-import { useRefreshingPoll } from './useRefreshing';
+import { useRefreshingPoll, withFirstReadRetry } from './useRefreshing';
 import { patchEdit, useSettingSave, type SaveError } from './useSettingSave';
 import type { PrMergeConfigPatch, PrMergePayload } from '../../../shared/types';
 
 /**
- * The PR merge rules for GitHub › Settings' card. Read on mount and on focus and never on a clock: nothing on the card changes by itself, and focus is how it
- * learns of a change made on another device. `save` is `useSettingSave`'s; `data` carries the picks it has not settled, so a second chip press builds on the
+ * The PR merge rules for GitHub › Settings' card. Read on mount and on focus, and on a clock only while nothing has been read yet (`withFirstReadRetry`): nothing
+ * on the card changes by itself, and focus is how it learns of a change made on another device. `save` is `useSettingSave`'s; `data` carries the picks it has not settled, so a second chip press builds on the
  * first one's list rather than repeating it.
  */
 export function usePrMergeSettings(): {
@@ -34,7 +34,7 @@ export function usePrMergeSettings(): {
     }
   };
 
-  const { trigger: reload, supersede } = useRefreshingPoll(load, { armed: false });
+  const { trigger: reload, supersede } = useRefreshingPoll(load, withFirstReadRetry(held === null && error !== null));
 
   const install = useCallback((fresh: PrMergePayload): void => {
     setHeld(fresh);

@@ -5,7 +5,7 @@ import { sendGet } from '../lib/http';
 import { drawnSources, type DrawnSources } from '../lib/sources';
 import { useAnsweredAt } from './useAnsweredAt';
 import { useMountedRef } from './useMountedRef';
-import { useRefreshing } from './useRefreshing';
+import { useRefreshing, withFirstReadRetry } from './useRefreshing';
 
 /**
  * The shell's one answer to "which projects are registered, and from which sources" (source-sections spec) — read once above `AppShell` so the rail can
@@ -17,7 +17,7 @@ import { useRefreshing } from './useRefreshing';
  * decide", never as "no projects": drawing no rows, or settling away from a section, on an absent answer would move a person off the page they are on
  * because of a hiccup. After a first success a later failure keeps the last answer, the `useJira` rule: a transient 500 must not make the rail lose rows.
  *
- * Built on `useRefreshing` with no `armed` and no timer: the registry is a fact of this MACHINE, not of this tab, and changes only when someone runs
+ * Built on `useRefreshing`, with a timer only while nothing has been read yet (`withFirstReadRetry`, #1142): the registry is a fact of this MACHINE, not of this tab, and changes only when someone runs
  * `backlog.mjs register` somewhere else. Mount plus window focus is exactly when a person comes back to look, which is the cadence `useBoard` and
  * `TimeZoneProvider` already use for the same reason. `reload` is the layer's own trigger, so reloads that land mid-flight fold into one follow-up.
  * `useProjectSources` (Runs) stays as it is: it reads a different fact (path → source) once per mount and is not the shell's answer.
@@ -39,6 +39,8 @@ export const ProjectsContext = createContext<ProjectsState>(UNKNOWN);
 
 export function ProjectsProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<ProjectSummary[] | null>(null);
+  // The last read failed. Only a FIRST one is asked again by the clock, so this is read beside `data` being null.
+  const [failed, setFailed] = useState(false);
   const mountedRef = useMountedRef();
 
   // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch, like any other failed read.
@@ -46,12 +48,15 @@ export function ProjectsProvider({ children }: { children: ReactNode }) {
     try {
       const body = await sendGet<unknown>('/api/projects', (res) => (res.ok ? res.json() : null), signal);
       // A refusal or a non-array body is a failed read, not an empty registry: only an array may replace the last answer.
-      if (Array.isArray(body) && mountedRef.current) setData(body as ProjectSummary[]);
+      if (!mountedRef.current) return;
+      if (Array.isArray(body)) setData(body as ProjectSummary[]);
+      setFailed(!Array.isArray(body));
     } catch {
       // The last good answer stays — see the header.
+      if (mountedRef.current) setFailed(true);
     }
   }, [mountedRef]);
-  const trigger = useRefreshing(load);
+  const trigger = useRefreshing(load, withFirstReadRetry(data === null && failed));
   const reload = useCallback(() => {
     void trigger();
   }, [trigger]);

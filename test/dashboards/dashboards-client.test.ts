@@ -281,6 +281,39 @@ describe('useDashboards', () => {
   });
 });
 
+describe('useDashboards, the view a write answers', () => {
+  const NEWER: DashboardsView = { ...VIEW, threshold: 55 };
+  const held: ((body: unknown) => void)[] = [];
+
+  beforeEach(() => {
+    held.length = 0;
+    global.fetch = jest.fn(
+      () => new Promise((resolve) => held.push((body) => resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as unknown as Response)))
+    ) as unknown as typeof fetch;
+  });
+
+  it('keeps a write’s answer over a read that was asked before it', async () => {
+    const { result } = renderHook(() => useDashboards());
+    act(() => result.current.install(NEWER));
+    await act(async () => held[0](VIEW));
+    expect(result.current.view).toEqual(NEWER);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('reread draws only an answer asked after the doubtful write', async () => {
+    const { result } = renderHook(() => useDashboards());
+    let settled = false;
+    act(() => void result.current.reread().then(() => (settled = true)));
+    await act(async () => held[0](VIEW));
+    expect(result.current.view).toBeNull();
+    expect(settled).toBe(false);
+    await act(async () => held[1](NEWER));
+    expect(result.current.view).toEqual(NEWER);
+    expect(settled).toBe(true);
+    expect(held).toHaveLength(2);
+  });
+});
+
 describe('useOffers', () => {
   const OFFERS: ProjectOffers = { project: '/p', machines: [offer({}), PRO], suggestion: { machine: 'Pro', reason: 'why', basis: 'default' } };
 

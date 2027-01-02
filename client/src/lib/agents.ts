@@ -399,12 +399,13 @@ export async function stopOrchestrate(project: string): Promise<StopResult> {
 }
 
 /**
- * The item modal's **Stop & release** / **Release claim** (#225) — `POST /api/items/abort`. Two fields: which claim, which session and whether the board
- * may release it are all the server's to decide, so the client sends nothing it could get wrong. Here rather than beside the item reads because this is
- * the board's same-origin POST layer, and `unwrap` turns a refusal into an `ApiError` carrying the server's own sentence.
+ * The item modal's **Stop & release** / **Release claim** (#225) — `POST /api/items/abort`. Whether the board may release the claim is the server's to decide.
+ * `ifSession` (#1142) is the session the confirm named, and the server refuses when another one holds the claim by now. Required here though the route takes
+ * a request without it, because the board always asks about one session. Here rather than beside the item reads because this is the board's same-origin POST
+ * layer, and `unwrap` turns a refusal into an `ApiError` carrying the server's own sentence.
  */
-export async function abortClaim(project: string, id: string): Promise<ItemAbortResult> {
-  return sendJson('/api/items/abort', { project, id } satisfies ItemAbortRequest, unwrap<ItemAbortResult>);
+export async function abortClaim(project: string, id: string, ifSession: string): Promise<ItemAbortResult> {
+  return sendJson('/api/items/abort', { project, id, ifSession } satisfies ItemAbortRequest, unwrap<ItemAbortResult>);
 }
 
 /**

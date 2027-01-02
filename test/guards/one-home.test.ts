@@ -349,6 +349,108 @@ describe('one home per copied behaviour (#658)', () => {
   });
 
   /*
+    #1142: the rule above sees hooks only, and five dashboards writes sat in a page, where a write that had landed behind a 500 was drawn as a failed one. So the
+    writes are found by the ROUTE they post to, and whoever calls one has to ask `writeFailure` what its rejection means, or hand it to `useSettingSave`.
+  */
+  const SETTING_ROUTE =
+    /['"`]\/api\/(?:settings\/|dashboards\/|trackers\/sync|gitlab\/sync|ticks\/|agents\/watchdog\/config|pr-merge\/config|jira\/(?:\$\{path\}|(?:boards|boards\/delete|repos|skills|repo-defaults)['"`]))/;
+  const SETTING_POST = /\b(?:sendJson|postJson|postSetupWrite)\s*(?:<[^(]*>)?\(/;
+  const CLASSIFIES = /\b(?:writeFailure|useSettingSave|useWholeSetting)\s*(?:<[^(]*>)?\(/;
+
+  const UNCLASSIFIED: Record<string, string> = {
+    'client/src/hooks/useTrackers.ts': 'its own twin: an optimistic map per repo over the same two sentences in lib/http.ts',
+    'client/src/hooks/TableColumnsContext.tsx': 'says nothing on screen: a width that was not stored is logged, and the drag keeps it until the reload',
+    'client/src/components/jira/JiraBoardSheet.tsx': 'left by #1142: postSetupWrite has another error envelope, and the card needs its own second read',
+    'client/src/components/jira/JiraReposGroup.tsx': 'left by #1142: postSetupWrite and saveRepoDefaults, as above',
+    'client/src/components/jira/JiraSkillsGroup.tsx': 'left by #1142: postJiraSkillsWrite, as above',
+    'client/src/components/jira/GitlabSyncGroup.tsx': 'left by #1142: updateGitlabSync has its own sentence, and the card needs its own second read'
+  };
+
+  /** The name and comment-free text of every top-level function of a file. */
+  function functionsOf({ name, src }: { name: string; src: string }): { name: string; code: string }[] {
+    const file = ts.createSourceFile(name, stripComments(src), ts.ScriptTarget.Latest, true);
+    return file.statements.flatMap((s) => (ts.isFunctionDeclaration(s) && s.name ? [{ name: s.name.text, code: s.getText(file) }] : []));
+  }
+
+  /** The exported functions of `lib/` that post a setting, the ones that do it through a private helper of their own file (`post` in `lib/dashboards.ts`) included. */
+  function settingPosters(lib: readonly { name: string; src: string }[]): string[] {
+    return lib.flatMap((file) => {
+      const fns = functionsOf(file);
+      const direct = fns.filter((f) => SETTING_ROUTE.test(f.code) && SETTING_POST.test(f.code)).map((f) => f.name);
+      const posts = fns.filter((f) => direct.includes(f.name) || direct.some((d) => new RegExp(`\\b${d}\\(`).test(f.code)));
+      return posts.filter((f) => f.code.startsWith('export ')).map((f) => f.name);
+    });
+  }
+
+  function unclassified(files: readonly { name: string; src: string }[], posters: readonly string[]): string[] {
+    const names = new RegExp(`\\b(?:${posters.join('|')})\\b`);
+    return files.flatMap(({ name, src }) => {
+      // An import alone is not a use, and a file that posts to the route itself is one.
+      const code = stripComments(src).replace(/^import[\s\S]*?from '[^']*';$/gm, '');
+      const writes = names.test(code) || (SETTING_ROUTE.test(code) && SETTING_POST.test(code));
+      return writes && !CLASSIFIES.test(code) ? [name] : [];
+    });
+  }
+
+  const clientFiles = (): { name: string; src: string }[] => sourceFiles(CLIENT).map((file) => ({ name: rel(file), src: readFileSync(file, 'utf8') }));
+  const inLib = (f: { name: string }): boolean => f.name.startsWith('client/src/lib/');
+
+  it('whoever sends a settings write asks writeFailure what its rejection means (#1142)', () => {
+    const files = clientFiles();
+    const posters = settingPosters(files.filter(inLib));
+    // Pinned by name, so a renamed route or helper cannot leave the rule looking for nothing.
+    expect(posters.sort()).toEqual([
+      'deleteEntry',
+      'deleteJiraBoard',
+      'postJiraSkillsWrite',
+      'resetTicks',
+      'saveEntry',
+      'saveHome',
+      'saveJiraBoard',
+      'saveJiraRepos',
+      'saveRepoDefaults',
+      'saveSuggestion',
+      'setEntryEnabled',
+      'updateGitlabSync',
+      'updateHeadlessSetting',
+      'updatePrMergeConfig',
+      'updateReviewSetting',
+      'updateTableColumns',
+      'updateTickConfig',
+      'updateTimeZone',
+      'updateWatchdogConfig'
+    ]);
+    // Equal, not a subset: an entry whose file now classifies has to leave the list.
+    const found = unclassified(
+      files.filter((f) => !inLib(f)),
+      posters
+    );
+    expect(found.sort()).toEqual(Object.keys(UNCLASSIFIED).sort());
+  });
+
+  it('the write-failure rule names a page that prints a rejection as it came, and passes one that classifies it', () => {
+    const lib = [
+      {
+        name: 'client/src/lib/planted.ts',
+        src: [
+          'async function post(path: string) { return sendJson(`/api/dashboards/${path}`, {}, read); }',
+          'export function dropIt(name: string) { return post(name); }',
+          "export function readIt() { return sendGet('/api/dashboards/machines', read); }"
+        ].join('\n')
+      }
+    ];
+    const posters = settingPosters(lib);
+    expect(posters).toEqual(['dropIt']);
+    const pages = [
+      { name: 'client/src/components/Bad.tsx', src: "import { dropIt } from '../lib/planted';\ndropIt('a').catch((e) => setError(e.message));" },
+      { name: 'client/src/components/Inline.tsx', src: "sendJson('/api/settings/new', {}, read).catch((e) => setError(e.message));" },
+      { name: 'client/src/components/Good.tsx', src: "dropIt('a').catch((e) => setError(writeFailure(e).message));" },
+      { name: 'client/src/components/Reader.tsx', src: '// dropIt is the page below\nreadIt();' }
+    ];
+    expect(unclassified(pages, posters)).toEqual(['client/src/components/Bad.tsx', 'client/src/components/Inline.tsx']);
+  });
+
+  /*
     #915: 41 GETs called `fetch` by hand and 24 of them had no deadline, so each left its surface loading for good on a dropped link. `sendGet` and `sendJson`
     both set one, so a call anywhere else is a request that may never end. A pattern rather than a needle, because `fetch(` is also the tail of `refetch(` and
     a call can be spelled through the global object.

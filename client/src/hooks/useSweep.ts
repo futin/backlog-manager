@@ -10,9 +10,9 @@ import { useExpiringNotice } from './useExpiringNotice';
  * own rule — it joins a sweep already running — so every sync button is disabled while any is out.
  *
  * A 200 re-reads the shell's status (`reload`); a 409 means nothing is being polled, so the buttons stay disabled with the server's sentence as their title
- * until the fact the 409 stands on next changes (`armedKey` is that fact as a string — Jira's `armed`, GitHub's token + registered tracker — NOT the status payload,
- * which is a fresh object every poll and would re-enable the buttons after one interval with nothing changed; a new key clears `blocked`, since the poller may be
- * armed again); anything else is a notice, kept until the next ask, a change of `armedKey`, or — for a 429 — the clock it names (`useExpiringNotice`).
+ * until the fact the 409 stands on next changes (`armedKey` is that fact as a string — Jira's `armed`, GitHub's token, registered tracker and whether any repo
+ * syncs — NOT the status payload, which is a fresh object every poll and would re-enable the buttons after one interval with nothing changed; a new key clears
+ * `blocked`, since the poller may be armed again); anything else is a notice, kept until the next ask, a change of `armedKey`, or — for a 429 — the clock it names (`useExpiringNotice`).
  */
 export function useSweep(service: SweepService, reload: () => void, zone: string, armedKey: string) {
   const [pending, setPending] = useState<string | null>(null);

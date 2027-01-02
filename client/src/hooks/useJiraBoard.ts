@@ -101,6 +101,7 @@ export function useJiraBoard(id: string | null, interval: SyncInterval | null, n
     }
   }, [mounted]);
 
+  // `withFirstReadRetry`'s rule (`useRefreshing.ts`), kept here because "first" is per board id and a null id asks nothing.
   const neverRead = held !== null && held.id === id && held.error && !held.read;
   const armed = id !== null && ((interval !== null && interval !== 'off') || neverRead);
   const request = useCoalescedFetch(load, { armed, intervalMs: BOARD_TRACKER_POLL_MS });

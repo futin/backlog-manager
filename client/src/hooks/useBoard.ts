@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import { sendGet } from '../lib/http';
 import { hasSyncingTracker } from '../lib/tracker';
 import { useMountedRef } from './useMountedRef';
-import { useRefreshing } from './useRefreshing';
+import { useRefreshing, withFirstReadRetry } from './useRefreshing';
 import { TRACKER_POLL_MS, type ItemsIndex, type ProjectSummary } from '../../../shared/types';
 
 /**
@@ -69,7 +69,9 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
  * A failed refetch keeps whatever is already in state and raises `error`.
  * Nothing renders a staleness cue, so the board goes on showing the last good
  * data as though it were current; only a failure with nothing to keep reaches
- * BoardView's "board unavailable".
+ * BoardView's "board unavailable", and that one is asked again until the first
+ * pair lands (`withFirstReadRetry`, #1142): `tracked` below is read off a
+ * payload that failure never delivered.
  */
 export function useBoard(): BoardState {
   const [state, setState] = useState<Omit<BoardState, 'refetch'>>({
@@ -100,7 +102,7 @@ export function useBoard(): BoardState {
 
   // Armed off the LAST payload's own answer, so a board with no tracker
   // project keeps exactly the fetch-on-mount-and-focus behaviour it always
-  // had: no timer is armed at all, rather than one that ticks and does
+  // had once it has been read: no timer is armed at all, rather than one that ticks and does
   // nothing. `projects` being an input means connecting a project arms the
   // timer on the next payload and disconnecting the last one clears it — a
   // pair already in flight at that moment still lands, and nothing re-arms
@@ -110,7 +112,8 @@ export function useBoard(): BoardState {
   // bytes — and turning it back on refetches through GitHub › Settings' Sync
   // card's own answer, then this board's next mount or focus.
   const tracked = hasSyncingTracker(state.projects);
-  const request = useRefreshing(load, { armed: tracked, intervalMs: BOARD_TRACKER_POLL_MS });
+  const unread = state.error && state.items === null;
+  const request = useRefreshing(load, withFirstReadRetry(unread, { armed: tracked, intervalMs: BOARD_TRACKER_POLL_MS }));
   const refetch = useCallback(() => {
     void request();
   }, [request]);

@@ -29,6 +29,9 @@ import type { ItemAbortResult } from '../../../shared/types';
  * The holder is the claim `readClaim` answers. No unreleased claim, or one a RUN holds, live or stale, is refused before the dashboard is asked anything: a
  * run owns its items for the whole item, and a stale run claim is a crashed run, which the watchdog and `--resume` own.
  *
+ * Nor is a holder the caller did not mean (#1142). The request names the session its confirm was about (`ifSession`), and the claim may have moved since that
+ * confirm was drawn, so a different holder is refused here too, live or stale: nobody agreed to stop that one.
+ *
  * - **Case A — this server dispatched the holding session.** The board started it, so the board may stop it: ask the dashboard to stop the session, then
  *   release. A 200 (`stopped` or `stopping`) proceeds, and so does a 404 that says `no live session` — the process is already gone, which for a
  *   board-dispatched `claude -p` also means "between turns". Any other answer, including the dashboard's OTHER 404 (`remote answers disabled`, which says
@@ -92,7 +95,7 @@ export class ItemsAbortService {
     private readonly dashboards: DashboardsService
   ) {}
 
-  async abort(project: string, id: string): Promise<ItemAbortResult> {
+  async abort(project: string, id: string, ifSession?: string): Promise<ItemAbortResult> {
     const w = writable(this.items.writerFor(project));
     // Sync off refuses the release (`GithubSource.writeChain`), so it must refuse here, FIRST: this route's other half is a dashboard stop, and a stop
     // followed by a refused release is a killed session with its claim still live and an error on the screen (#17, final review M2).
@@ -105,6 +108,10 @@ export class ItemsAbortService {
     const holder = claim.record;
     if (holder.run !== undefined) {
       throw new HttpException({ error: `${id} is held by orchestrator run ${holder.run.runId} — stop the run, not the item` }, 409);
+    }
+    if (ifSession !== undefined && holder.session !== ifSession) {
+      const [now, meant] = [holder.session, ifSession].map((s) => s.slice(0, 8));
+      throw new HttpException({ error: `${id} is now held by session ${now}, not ${meant} — look again before releasing it` }, 409);
     }
 
     if (!isLive(holder, Date.now()) && this.dispatches.get(holder.session) === null) {

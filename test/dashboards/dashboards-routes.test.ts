@@ -249,12 +249,28 @@ describe('the dashboards settings routes', () => {
       expect(JSON.stringify(await onDisk())).toBe(before);
     });
 
-    it('the same name again is an upsert: the entry is updated in place', async () => {
+    // #1142: it used to be stored as an update, so a page with a stale list overwrote an entry added from another device without a word.
+    it('the same name again, without replaces, is a 400 and writes nothing', async () => {
+      await createApp();
+      await post('/entries', { entry: { ...pro, account: 'Pro plan' } }).expect(200);
+      const before = JSON.stringify(await onDisk());
+      const res = await post('/entries', { entry: { ...pro, url: 'http://other:4173' } }).expect(400);
+      expect(res.body.error).toBe('a dashboard named "Pro" already exists');
+      expect(JSON.stringify(await onDisk())).toBe(before);
+    });
+
+    it('the same name with replaces is an edit: the entry is updated in place', async () => {
       await createApp();
       await post('/entries', { entry: pro }).expect(200);
-      const res = await post('/entries', { entry: { ...pro, account: 'Pro plan' } }).expect(200);
+      const res = await post('/entries', { entry: { ...pro, account: 'Pro plan' }, replaces: 'Pro' }).expect(200);
       expect(res.body.dashboards).toHaveLength(1);
       expect(res.body.dashboards[0].account).toBe('Pro plan');
+    });
+
+    it('a taken name on a full list says the name is taken, not that the list is full', async () => {
+      await createApp();
+      for (let i = 1; i <= 8; i++) await post('/entries', { entry: { ...pro, name: `M${i}`, host: `m${i}` } }).expect(200);
+      expect((await post('/entries', { entry: { ...pro, name: 'M8' } }).expect(400)).body.error).toBe('a dashboard named "M8" already exists');
     });
 
     it('a ninth entry is a 400 `at most 8 dashboards` and writes nothing', async () => {
@@ -269,7 +285,7 @@ describe('the dashboards settings routes', () => {
     it('an eighth entry already present can still be edited', async () => {
       await createApp();
       for (let i = 1; i <= 8; i++) await post('/entries', { entry: { ...pro, name: `M${i}`, host: `m${i}` } }).expect(200);
-      await post('/entries', { entry: { ...pro, name: 'M8', host: 'm8', account: 'x' } }).expect(200);
+      await post('/entries', { entry: { ...pro, name: 'M8', host: 'm8', account: 'x' }, replaces: 'M8' }).expect(200);
     });
 
     it('replaces renames the entry, in place, and the order follows it', async () => {
@@ -409,7 +425,7 @@ describe('the dashboards settings routes', () => {
     it('an edit and a rename keep an entry off, whatever `enabled` the body carries: the switch has one writer', async () => {
       writeFixture({ dashboards: [{ ...pro, enabled: false }, studio] });
       await createApp();
-      const edited = await post('/entries', { entry: { ...pro, url: 'http://pro-mac:5000', enabled: true } }).expect(200);
+      const edited = await post('/entries', { entry: { ...pro, url: 'http://pro-mac:5000', enabled: true }, replaces: 'Pro' }).expect(200);
       expect(edited.body.dashboards[0].url).toBe('http://pro-mac:5000');
       expect(flags(edited.body)).toEqual({ Pro: false, Studio: true });
       const renamed = await post('/entries', { entry: { ...pro, name: 'Max' }, replaces: 'Pro' }).expect(200);
@@ -420,7 +436,7 @@ describe('the dashboards settings routes', () => {
       writeFixture({ dashboards: [pro] });
       await createApp();
       await post('/entries', { entry: { ...studio, enabled: false } }).expect(200);
-      const res = await post('/entries', { entry: { ...pro, enabled: false } }).expect(200);
+      const res = await post('/entries', { entry: { ...pro, enabled: false }, replaces: 'Pro' }).expect(200);
       expect(flags(res.body)).toEqual({ Pro: true, Studio: true });
       expect(await rows()).toEqual([pro, studio]);
     });
@@ -700,7 +716,7 @@ describe('the dashboards settings routes', () => {
     it('clears both keys on accountId null', async () => {
       writeFixture({ dashboards: [{ ...local(), accountId: ACCOUNT_A, account: 'Studio Main' }] });
       await createApp();
-      await post('/entries', { entry: local({ accountId: null }) }).expect(200);
+      await post('/entries', { entry: local({ accountId: null }), replaces: 'S' }).expect(200);
       const [row] = await rows();
       expect(row).not.toHaveProperty('accountId');
       expect(row).not.toHaveProperty('account');
@@ -709,7 +725,7 @@ describe('the dashboards settings routes', () => {
     it('drops a text account saved before local entries, on a save that sends neither key', async () => {
       writeFixture({ dashboards: [{ ...local(), bmUrl: 'http://home-dash.test:5177', host: 'TimifySecondary', account: 'Timify Secondary' }] });
       await createApp();
-      await post('/entries', { entry: local() }).expect(200);
+      await post('/entries', { entry: local(), replaces: 'S' }).expect(200);
       expect((await rows())[0]).not.toHaveProperty('account');
     });
 
@@ -744,7 +760,7 @@ describe('the dashboards settings routes', () => {
     it('drops the pick when the entry moves to another machine', async () => {
       writeFixture({ dashboards: [{ ...local(), accountId: ACCOUNT_A, account: 'Studio Main' }] });
       await createApp();
-      await post('/entries', { entry: { name: 'S', url: 'http://linux:4173' } }).expect(200);
+      await post('/entries', { entry: { name: 'S', url: 'http://linux:4173' }, replaces: 'S' }).expect(200);
       expect((await rows())[0]).not.toHaveProperty('accountId');
     });
 
@@ -824,7 +840,7 @@ describe('the dashboards settings routes', () => {
       const dev = { ...pro, name: 'Dev', host: 'dev-host' };
       writeFixture({ dashboards: [box, { ...pro, name: 'box', host: 'box-dupe' }, dev] });
       await createApp();
-      await post('/entries', { entry: { ...box, host: 'box-new' } }).expect(200);
+      await post('/entries', { entry: { ...box, host: 'box-new' }, replaces: 'Box' }).expect(200);
       expect((await disk()).dashboards).toEqual([{ ...box, host: 'box-new' }, dev]);
     });
 

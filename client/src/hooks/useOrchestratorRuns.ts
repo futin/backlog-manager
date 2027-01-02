@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 
 import { fetchOrchestratorRuns } from '../lib/agents';
-import { useRefreshing } from './useRefreshing';
+import { useRefreshing, withFirstReadRetry } from './useRefreshing';
 import { useMountedRef } from './useMountedRef';
 import type { OrchestratorRunsPayload } from '../../../shared/types';
 
@@ -123,6 +123,8 @@ export function useOrchestratorRuns(): {
   // `runs` is `[]` both before and after an empty first answer, so "has the server spoken yet" needs its own bit — the rail's cursor reads it to tell
   // "nobody knows" (undefined) from "nothing is working" (false).
   const [answered, setAnswered] = useState(false);
+  // The last read failed. `anyLive` below is made of a payload, so before the first one this is all that can arm the timer (`withFirstReadRetry`, #1142).
+  const [failed, setFailed] = useState(false);
   // Other machines' runs on a tracker project (task-48). Their own state,
   // never folded into `runs`: every reader of `runs` here and on the board
   // assumes one run file per project on THIS machine.
@@ -169,6 +171,7 @@ export function useOrchestratorRuns(): {
           if (!mountedRef.current) return;
           setRuns(payload.runs);
           setAnswered(true);
+          setFailed(false);
           // `payload.starting ?? []`, not `payload.starting`: this hook is the
           // one place a response from an OLDER server (one built before
           // task-14, which a dev box can absolutely be serving while a newer
@@ -202,8 +205,11 @@ export function useOrchestratorRuns(): {
         // for a caller to render one from, so the only sane behaviour is to
         // leave the last good queue on screen and let the next mount, focus,
         // or poll tick try again — not blank out a run that is still
-        // actually running because one request dropped.
-        .catch(() => {}),
+        // actually running because one request dropped. `failed` is for the
+        // timer alone.
+        .catch(() => {
+          if (mountedRef.current) setFailed(true);
+        }),
     [mountedRef]
   );
 
@@ -271,7 +277,7 @@ export function useOrchestratorRuns(): {
    * not changed; this one fires a real network request every tick. A board
    * left open and unattended for hours — a spare monitor, a forgotten tab —
    * must not spend that whole stretch polling an API for a run that finished
-   * (or never started) long ago: with nothing live, `anyLive` is false, no
+   * (or never started) long ago: once a payload has landed with nothing live in it, `anyLive` is false, no
    * timer is armed, and the pending one from the last time it WAS true was
    * cleared on the render where `anyLive` flipped. A quiet board therefore
    * costs exactly the two requests mount and focus already cost it, forever,
@@ -295,7 +301,7 @@ export function useOrchestratorRuns(): {
    * one follow-up behind the request already out instead of racing it. It
    * returns nothing: callers fire a refresh, they never wait on one.
    */
-  const request = useRefreshing(load, { armed: anyLive, intervalMs: POLL_MS });
+  const request = useRefreshing(load, withFirstReadRetry(!answered && failed, { armed: anyLive, intervalMs: POLL_MS }));
   const refresh = useCallback(() => {
     void request();
   }, [request]);
